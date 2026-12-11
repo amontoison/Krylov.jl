@@ -43,7 +43,7 @@ jobs:
             libdir:  lib
 
           - label:   macos-x86_64
-            runner:  macos-15-intel
+            runner:  macos-26-intel
             juliac:  juliac
             lib:     libkrylov.dylib
             libdir:  lib

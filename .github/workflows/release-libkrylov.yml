@@ -67,7 +67,7 @@ jobs:
             deployment_target: "11.0"
 
           - label: macos-x86_64
-            runner: macos-15-intel
+            runner: macos-26-intel
             container: ""
             juliac: juliac
             lib: libkrylov.dylib
@@ -266,7 +266,7 @@ jobs:
             archive: libkrylov-macos-arm64.tar.gz
 
           - label: macos-x86_64
-            runner: macos-15-intel
+            runner: macos-26-intel
             lib: lib/libkrylov.dylib
             archive: libkrylov-macos-x86_64.tar.gz
 
