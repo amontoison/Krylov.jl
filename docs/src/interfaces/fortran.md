@@ -1,12 +1,11 @@
 # [Fortran interface](@id fortran-interface)
 
-Add `use iso_c_binding` and `include 'krylov.f90'` after `implicit none`, then link against `libkrylov` (see [Building libkrylov](@ref building-libkrylov)).
-The concepts (callbacks, data types, options, return codes, block solvers) are described in the [reference](@ref reference-interfaces).
-This page collects runnable Fortran programs.
+A Fortran program uses `iso_c_binding`, includes `krylov.f90` after `implicit none`, and links against `libkrylov`. [Building libkrylov](@ref building-libkrylov) gives the compilation commands.
+This page contains complete Fortran programs, and the [reference](@ref reference-interfaces) describes the API that they use.
 
 ## Example
 
-The same 5×5 tridiagonal SPD system as the [C example](@ref c-interface), now in Fortran ([`examples/Fortran/basic_cg.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/basic_cg.f90)):
+The program of the [Quickstart](@ref quickstart-interfaces), in Fortran. It solves a 5×5 symmetric positive definite tridiagonal system with CG ([`examples/Fortran/basic_cg.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/basic_cg.f90)):
 
 ```fortran
 program basic_cg
@@ -55,7 +54,7 @@ end program
 
 ## Block example
 
-Solve `A X = B` with several right-hand sides at once using block GMRES. Blocks are natural Fortran 2D arrays (column-major); `B` must have full column rank (see [Block Krylov solvers](@ref block-krylov-methods)). Switch `KRYLOV_BLOCK_GMRES` to `KRYLOV_BLOCK_MINRES` for block MINRES
+Solve `A X = B` for several right-hand sides at once with block GMRES. Blocks are ordinary two-dimensional Fortran arrays, and `B` must have full column rank (see [Block Krylov solvers](@ref block-krylov-methods)). Replace `KRYLOV_BLOCK_GMRES` with `KRYLOV_BLOCK_MINRES` to use block MINRES
 ([`examples/Fortran/block_gmres.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/block_gmres.f90)):
 
 ```fortran
@@ -138,17 +137,15 @@ end program block_gmres
 
 ## Fortran specifics
 
-A few rules make the binding work:
-
-- `include 'krylov.f90'` goes after `implicit none`. It declares the enum parameters, the `KrylovOptions` and `KrylovWorkspaceOptions` derived types (both `bind(c)`), and the `interface` blocks for every function.
-- Anything whose address you take with `c_loc` must have the `target` attribute, including the option structs (`type(KrylovOptions), target :: opts`).
-- Vectors and structs are passed as `c_loc(array)` and `c_loc(opts)`; pass `c_null_ptr` for an absent `b`, `c`, `opts` or `wopts`.
-- Callbacks are passed as `c_funloc(my_sub)` and must be `bind(c)` subroutines with three `type(c_ptr), value` arguments (the block callback takes an extra `integer(c_int), value :: p`). Pass `c_null_funptr` for an unused slot. Inside, recover Fortran arrays with `c_f_pointer`.
-- Block right-hand sides and solutions are natural Fortran 2D arrays (column-major), passed with `c_loc`.
+- `include 'krylov.f90'` must come after `implicit none`. The file declares the constants, the derived types `KrylovOptions` and `KrylovWorkspaceOptions` (both `bind(c)`), and the interfaces of all the functions. The compiler looks for it in the directory of the source file, then in the directories given with `-I`.
+- Every variable passed with `c_loc` needs the `target` attribute, including the option structs (`type(KrylovOptions), target :: opts`).
+- Arrays and structs are passed with `c_loc(array)` and `c_loc(opts)`. Pass `c_null_ptr` for an absent `b`, `c`, `opts` or `wopts`.
+- Callbacks are passed with `c_funloc(my_sub)`. They must be `bind(c)` subroutines with three `type(c_ptr), value` arguments. The block callbacks take a fourth argument `integer(c_int), value :: p`. Pass `c_null_funptr` for an unused callback. Inside a callback, `c_f_pointer` turns the pointers into Fortran arrays.
+- The blocks of right-hand sides and solutions are two-dimensional Fortran arrays, passed with `c_loc`.
 
 ## More examples
 
-The repository keeps complete Fortran programs, compiled and run in CI:
+The CI also compiles and runs the following programs of the repository.
 
-- [`test/Fortran/test_all_solvers.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_all_solvers.f90), every solver.
-- [`test/Fortran/test_block.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_block.f90), `block_gmres` and `block_minres`.
+- [`test/Fortran/test_all_solvers.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_all_solvers.f90) runs every solver.
+- [`test/Fortran/test_block.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_block.f90) tests `block_gmres` and `block_minres`.

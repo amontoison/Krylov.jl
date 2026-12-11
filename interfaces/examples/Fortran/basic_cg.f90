@@ -4,7 +4,7 @@
 !
 ! Compile:
 !   gfortran -o basic_cg interfaces/examples/Fortran/basic_cg.f90 \
-!       interfaces/build/lib/libkrylov.so
+!       interfaces/build/lib/libkrylov.so -Wl,-rpath,"$PWD/interfaces/build/lib"
 
 program basic_cg
   use iso_c_binding

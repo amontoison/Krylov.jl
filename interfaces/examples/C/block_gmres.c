@@ -5,10 +5,10 @@
  * Blocks are n x p, column-major.  Switch KRYLOV_BLOCK_GMRES to
  * KRYLOV_BLOCK_MINRES below to use block MINRES on the same system.
  *
- * Compile (after building libkrylov — see interfaces/README.md):
+ * Compile (after building libkrylov — see docs/src/interfaces/building.md):
  *   gcc -o block_gmres interfaces/examples/C/block_gmres.c \
  *       -I interfaces/build/include interfaces/build/lib/libkrylov.so \
- *       -Wl,-rpath,'$ORIGIN/../lib/julia' -lm
+ *       -Wl,-rpath,"$PWD/interfaces/build/lib" -lm
  *
  * Expected output:
  *   Block solved: yes   niter: ...   max error: ...

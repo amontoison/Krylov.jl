@@ -27,7 +27,7 @@ end
 # ---------------------------------------------------------------------------
 # krylov_workspace_create
 #
-# Creates a typed Krylov workspace and writes its opaque pointer into *ws_out.
+# Creates a typed Krylov workspace and writes its opaque pointer into *ws.
 #
 #   solver  : KrylovSolverType enum value (e.g. KRYLOV_CG, KRYLOV_GMRES)
 #   m, n    : operator dimensions (m rows, n columns)
@@ -35,11 +35,11 @@ end
 #   device  : KrylovDeviceType enum value (currently only KRYLOV_CPU = 0)
 #   wopts   : pointer to a KrylovWorkspaceOptions struct, or NULL for defaults
 #             (controls memory for GMRES-family solvers and window for MINRES/LS)
-#   ws_out  : address of a pointer that receives the workspace handle
+#   ws      : address of a pointer that receives the workspace handle
 #
 # Returns 0 on success, -1 on error, -2 on unknown (solver, dtype) combination.
 # ---------------------------------------------------------------------------
-@export_sig krylov_workspace_create "int" (solver, "KrylovSolverType") (m, "int") (n, "int") (dtype, "KrylovDataType") (device, "KrylovDeviceType") (wopts, "const KrylovWorkspaceOptions*") (ws_out, "void**")
+@export_sig krylov_workspace_create "int" (solver, "KrylovSolverType") (m, "int") (n, "int") (dtype, "KrylovDataType") (device, "KrylovDeviceType") (wopts, "const KrylovWorkspaceOptions*") (ws, "void**")
 
 Base.@ccallable function krylov_workspace_create(
     solver   :: Cint,
@@ -266,11 +266,11 @@ end
 #   dtype  : KrylovDataType
 #   device : KrylovDeviceType (KRYLOV_CPU)
 #   wopts  : KrylovWorkspaceOptions (memory used by block_gmres), or NULL
-#   ws_out : receives the workspace handle
+#   ws     : receives the workspace handle
 #
 # Returns 0 on success, -1 on error, -2 on unknown (solver, dtype) combination.
 # ---------------------------------------------------------------------------
-@export_sig krylov_block_workspace_create "int" (solver, "KrylovBlockSolverType") (m, "int") (n, "int") (p, "int") (dtype, "KrylovDataType") (device, "KrylovDeviceType") (wopts, "const KrylovWorkspaceOptions*") (ws_out, "void**")
+@export_sig krylov_block_workspace_create "int" (solver, "KrylovBlockSolverType") (m, "int") (n, "int") (p, "int") (dtype, "KrylovDataType") (device, "KrylovDeviceType") (wopts, "const KrylovWorkspaceOptions*") (ws, "void**")
 
 Base.@ccallable function krylov_block_workspace_create(
     solver    :: Cint,

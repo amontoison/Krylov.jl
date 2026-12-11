@@ -6,10 +6,10 @@
  * linearly independent columns (block Krylov methods require a full-rank block).
  * Blocks are column-major: entry (i, j) is at index i + j*n.
  *
- * Compile (after building libkrylov with juliac — see interfaces/README.md):
+ * Compile (after building libkrylov with juliac — see docs/src/interfaces/building.md):
  *   gcc -O2 -o test_block interfaces/test/C/test_block.c \
  *       -I interfaces/build/include interfaces/build/lib/libkrylov.so \
- *       -Wl,-rpath,'$ORIGIN/../lib/julia' -lm
+ *       -Wl,-rpath,"$PWD/interfaces/build/lib" -lm
  *
  * Exit code: 0 if all tests pass, 1 otherwise.
  */

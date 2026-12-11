@@ -15,12 +15,12 @@
  * The matrix is stored row-major (A[i*n + j]); A is consistent (b = A * x_true)
  * so LSMR recovers x_true exactly.
  *
- * Compile (after building libkrylov with juliac — see interfaces/README.md):
+ * Compile (after building libkrylov with juliac — see docs/src/interfaces/building.md):
  *
  *   gcc -O2 -o least_squares interfaces/examples/C/least_squares.c \
  *       -I interfaces/build/include \
  *       interfaces/build/lib/libkrylov.so \
- *       -Wl,-rpath,'$ORIGIN/../lib/julia'
+ *       -Wl,-rpath,"$PWD/interfaces/build/lib"
  *
  * Expected output:
  *   Solved: yes   niter: ...

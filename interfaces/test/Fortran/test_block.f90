@@ -7,7 +7,7 @@
 !
 ! Compile (after building libkrylov):
 !   gfortran -O2 -o test_block interfaces/test/Fortran/test_block.f90 \
-!       interfaces/build/lib/libkrylov.so
+!       interfaces/build/lib/libkrylov.so -Wl,-rpath,"$PWD/interfaces/build/lib"
 !
 ! Exit code: 0 if all tests pass, 1 otherwise.
 

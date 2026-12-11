@@ -3,12 +3,12 @@
  *
  * A = tridiag(-1, 2, -1),  b = [1, 0, 0, 0, 1]^T
  *
- * Compile (after building libkrylov with juliac — see interfaces/README.md):
+ * Compile (after building libkrylov with juliac — see docs/src/interfaces/building.md):
  *
  *   gcc -o basic_cg interfaces/examples/C/basic_cg.c \
  *       -I interfaces/build/include \
  *       interfaces/build/lib/libkrylov.so \
- *       -Wl,-rpath,'$ORIGIN/../lib/julia'
+ *       -Wl,-rpath,"$PWD/interfaces/build/lib"
  *
  * Expected output:
  *   Solved: yes   niter: 3   time: ...

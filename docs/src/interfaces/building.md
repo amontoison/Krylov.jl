@@ -1,28 +1,113 @@
 # [Building libkrylov](@id building-libkrylov)
 
-Pre-built, self-contained bundles for Linux (x86-64, aarch64), macOS (arm64, x86-64) and Windows (x86-64) are attached to every [release](https://github.com/JuliaSmoothOptimizers/Krylov.jl/releases) starting from `v0.10.7`.
-This page describes how to build the library from source and how to compile and link a C or Fortran program against it.
+Every [release](https://github.com/JuliaSmoothOptimizers/Krylov.jl/releases) since `v0.10.7` provides pre-built bundles for Linux (x86-64, aarch64), macOS (arm64, x86-64) and Windows (x86-64).
+A bundle contains `libkrylov`, the Julia runtime it needs and the headers. No Julia installation is required to use it.
+The bundles released after `v0.10.12` also contain pkg-config and CMake files, and come with a `SHA256SUMS` file.
 
-## Requirements
+This page explains how to compile a program against a bundle, and then how to build a bundle from source.
 
-| Tool | Version |
-|------|---------|
-| Julia | ≥ 1.13 |
-| JuliaC.jl | ≥ 0.3.10 |
-| C / Fortran compiler | gcc / clang, gfortran |
+## Contents of a bundle
 
-[JuliaC.jl](https://github.com/JuliaLang/JuliaC.jl) wraps Julia's `juliac` compiler and adds `--bundle`. This produces a self-contained library that embeds the Julia runtime, so no separate Julia installation is required at run time.
+The archive can be extracted anywhere, and the bundle can be moved afterwards.
+On Linux and macOS it looks like this:
 
-## Build from source
+```
+libkrylov/
+├── include/
+│   ├── krylov.h
+│   └── krylov.f90
+└── lib/
+    ├── libkrylov.so        (libkrylov.dylib on macOS)
+    ├── julia/              Julia runtime and its dependencies
+    ├── pkgconfig/krylov.pc
+    └── cmake/Krylov/       CMake package
+```
 
-All commands run from the root of the Krylov.jl repository.
+On Windows, `libkrylov.dll`, its import library `libkrylov.dll.a` and the runtime DLLs are in `bin/` instead of `lib/`, and `lib/` only holds `pkgconfig/` and `cmake/`.
+
+To check the downloaded archives against the `SHA256SUMS` file of the release:
 
 ```bash
-# Install JuliaC.jl once (it installs juliac into ~/.julia/bin)
-julia -e 'import Pkg; Pkg.Apps.add(url="https://github.com/JuliaLang/JuliaC.jl", rev="v0.3.10")'
-export PATH="$HOME/.julia/bin:$PATH"   # add to ~/.bashrc to make it permanent
+sha256sum -c --ignore-missing SHA256SUMS     # shasum -a 256 -c on macOS
+```
 
-# Build the bundle (library + embedded Julia runtime)
+## Compiling a program
+
+In the commands below, `$KRYLOV` is the directory where the bundle was extracted.
+
+### With pkg-config
+
+```bash
+export PKG_CONFIG_PATH="$KRYLOV/lib/pkgconfig:$PKG_CONFIG_PATH"
+
+gcc -O2 -o basic_cg basic_cg.c $(pkg-config --cflags --libs krylov)
+gfortran -O2 -o basic_cg basic_cg.f90 $(pkg-config --cflags --libs krylov)
+```
+
+On Linux and macOS, the flags contain an rpath to the bundle, so the program runs without setting `LD_LIBRARY_PATH` or `DYLD_LIBRARY_PATH`.
+
+### With CMake
+
+```cmake
+cmake_minimum_required(VERSION 3.12)
+project(my_project C Fortran)
+
+find_package(Krylov 0.10 REQUIRED)
+
+add_executable(my_solver main.c)
+target_link_libraries(my_solver PRIVATE Krylov::krylov)
+```
+
+Configure with `-DCMAKE_PREFIX_PATH=$KRYLOV`, or `-DKrylov_DIR=$KRYLOV/lib/cmake/Krylov`.
+The target `Krylov::krylov` provides the include directory and the library, for C as well as Fortran.
+The package also defines `Krylov_VERSION`, `Krylov_INCLUDE_DIR`, `Krylov_LIBRARY` and `Krylov_RUNTIME_DIR`.
+
+As long as Krylov.jl is in version `0.x`, a minor release may change the API, so `find_package(Krylov 0.10)` only accepts a `0.10.y` bundle.
+
+### By hand
+
+```bash
+gcc -O2 -o basic_cg basic_cg.c -I "$KRYLOV/include" \
+    -L "$KRYLOV/lib" -lkrylov -Wl,-rpath,"$KRYLOV/lib"
+
+gfortran -O2 -o basic_cg basic_cg.f90 -I "$KRYLOV/include" \
+    -L "$KRYLOV/lib" -lkrylov -Wl,-rpath,"$KRYLOV/lib"
+```
+
+`libkrylov` finds the Julia runtime in `lib/julia/` by itself, so the rpath only needs to point to `lib/`.
+Without `-Wl,-rpath`, add `$KRYLOV/lib` to `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS) before running the program.
+
+In Fortran, `include 'krylov.f90'` is searched in the directory of the source file and then in the directories given with `-I`.
+
+### Windows
+
+The bundle is built with MinGW-w64. Compile with a MinGW toolchain, for example with `-G "MinGW Makefiles"` in CMake. MSVC has not been tested.
+
+```bash
+gcc -O2 -o basic_cg.exe basic_cg.c -I "$KRYLOV/include" -L "$KRYLOV/bin" -lkrylov
+```
+
+Windows has no rpath. When running the program, `$KRYLOV/bin` must be in `PATH`, or its DLLs must be copied next to the executable.
+pkg-config gives the same flags.
+
+## Building from source
+
+### Requirements
+
+- Julia 1.13 or later.
+- [JuliaC.jl](https://github.com/JuliaLang/JuliaC.jl), which provides the `juliac` compiler. The version used to build the releases is given in [`interfaces/JULIAC_VERSION`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/JULIAC_VERSION).
+- A C compiler, and `bash` to run the scripts. The tests also need `gfortran`, and optionally `pkg-config` and CMake.
+
+### Commands
+
+Run the following commands from the root of the Krylov.jl repository.
+
+```bash
+# Install the pinned version of JuliaC.jl; juliac goes in ~/.julia/bin
+julia -e 'import Pkg; Pkg.Apps.add(url="https://github.com/JuliaLang/JuliaC.jl", rev=readchomp("interfaces/JULIAC_VERSION"))'
+export PATH="$HOME/.julia/bin:$PATH"
+
+# Compile the library and copy the Julia runtime next to it
 juliac \
     --project . \
     --compile-ccallable \
@@ -31,70 +116,28 @@ juliac \
     --output-lib interfaces/build/lib/libkrylov.so \
     interfaces/src/LibKrylov.jl
 
-# Generate the headers and copy them next to the library
-julia --startup-file=no --project=. interfaces/scripts/generate_header.jl
-mkdir -p interfaces/build/include
-cp interfaces/include/krylov.h   interfaces/build/include/
-cp interfaces/include/krylov.f90 interfaces/build/include/
+# Regenerate krylov.h and krylov.f90, then add them, krylov.pc and the CMake package
+julia --project=. interfaces/scripts/generate_header.jl
+bash interfaces/scripts/install_package_files.sh interfaces/build
 ```
 
-The `--bundle` flag produces a relocatable directory:
+On macOS, name the library `libkrylov.dylib`.
+On Windows, use `juliac.bat` and `--output-lib interfaces/build/bin/libkrylov.dll`.
 
-```
-interfaces/build/
-├── lib/
-│   ├── libkrylov.so     ← the library
-│   └── julia/           ← embedded Julia runtime (no system Julia needed)
-└── include/
-    ├── krylov.h
-    └── krylov.f90
-```
+`--trim=safe` removes the code that cannot be reached from the exported functions.
+On Linux x86-64, it brings `libkrylov.so` down to about 28 MB, against about 270 MB without trimming.
 
-The `--trim=safe` flag is what keeps the bundle small by discarding unreachable code:
+The release workflow ([`release-libkrylov.yml`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/.github/workflows/release-libkrylov.yml)) adds two steps.
+Before compiling, `interfaces/scripts/trim_sparsearrays.jl` removes the dependency on SparseArrays, which the C interface does not use.
+Be aware that this script modifies the sources of Krylov.jl.
+After compiling, `interfaces/scripts/prune_bundle.sh` removes the libraries of the bundle that `libkrylov` never loads.
 
-| Build | Size (Linux x86-64, all solvers × 4 precisions) |
-|-------|------|
-| No trim | ~269 MB |
-| `--trim=safe` | ~19 MB |
-
-!!! note "Platform differences"
-    - **Windows:** use `--output-lib interfaces/build/bin/libkrylov.dll`; the bundle lands in `build/bin/`.
-    - **macOS:** replace `.so` with `.dylib`.
-
-## Compiling and linking a C program
-
-Link against the bundled `libkrylov`, and point the runtime loader at the embedded Julia runtime with an `-rpath`:
+### Testing a bundle
 
 ```bash
-gcc -O2 -o basic_cg interfaces/examples/C/basic_cg.c \
-    -I interfaces/build/include \
-    interfaces/build/lib/libkrylov.so \
-    -Wl,-rpath,'$ORIGIN/../lib/julia'
+bash interfaces/scripts/run_bundle_tests.sh interfaces/build lib/libkrylov.so
+bash interfaces/scripts/check_versions.sh bundle interfaces/build lib/libkrylov.so
 ```
 
-On macOS, use `-Wl,-rpath,@loader_path/../lib/julia` instead. Add `-lm` if your program uses the math library.
-
-## Compiling and linking a Fortran program
-
-```bash
-gfortran -O2 -o basic_cg interfaces/examples/Fortran/basic_cg.f90 \
-    interfaces/build/lib/libkrylov.so
-```
-
-The `include 'krylov.f90'` line resolves relative to the source file. So either keep `krylov.f90` next to your program, or pass `-I interfaces/build/include` and adjust the `include` path accordingly.
-
-## Running
-
-```bash
-./basic_cg
-# Solved: yes   niter: 3   time: 3.2e-05 s
-# x = [ 1.00 1.00 1.00 1.00 1.00 ]
-```
-
-If the loader cannot find `libkrylov` or the embedded Julia runtime at run time, add the bundle directories to the library search path, for example on Linux:
-
-```bash
-export LD_LIBRARY_PATH="$PWD/interfaces/build/lib:$PWD/interfaces/build/lib/julia:$LD_LIBRARY_PATH"
-```
-
-(use `DYLD_LIBRARY_PATH` on macOS and `PATH` on Windows).
+The first script compiles and runs the C and Fortran examples and tests, and checks that the bundle works with pkg-config and CMake.
+The second checks that the headers, `krylov.pc`, the CMake package and the library itself all report the version of `Project.toml`.

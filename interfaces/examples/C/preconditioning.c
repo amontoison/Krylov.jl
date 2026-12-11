@@ -17,12 +17,12 @@
  * solvers (GMRES, FGMRES, BiCGSTAB, QMR, ...) instead read matvec_M as a LEFT
  * preconditioner and additionally accept a RIGHT one in the matvec_N slot.
  *
- * Compile (after building libkrylov with juliac — see interfaces/README.md):
+ * Compile (after building libkrylov with juliac — see docs/src/interfaces/building.md):
  *
  *   gcc -O2 -o preconditioning interfaces/examples/C/preconditioning.c \
  *       -I interfaces/build/include \
  *       interfaces/build/lib/libkrylov.so \
- *       -Wl,-rpath,'$ORIGIN/../lib/julia'
+ *       -Wl,-rpath,"$PWD/interfaces/build/lib"
  *
  * Expected output:
  *   Solved: yes   niter: ...

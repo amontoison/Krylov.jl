@@ -6,7 +6,7 @@
 !
 ! Compile (after building libkrylov):
 !   gfortran -o block_gmres interfaces/examples/Fortran/block_gmres.f90 \
-!       interfaces/build/lib/libkrylov.so
+!       interfaces/build/lib/libkrylov.so -Wl,-rpath,"$PWD/interfaces/build/lib"
 !
 ! Expected output:
 !   Block solved: T   niter: ...   max error: ...
