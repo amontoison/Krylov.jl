@@ -95,7 +95,7 @@ pkg-config gives the same flags.
 ### Requirements
 
 - Julia 1.13 or later.
-- [JuliaC.jl](https://github.com/JuliaLang/JuliaC.jl), which provides the `juliac` compiler. The version used to build the releases is given in [`interfaces/JULIAC_VERSION`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/JULIAC_VERSION).
+- [JuliaC.jl](https://github.com/JuliaLang/JuliaC.jl), which provides the `juliac` compiler. The version used to build the releases is given in the file `interfaces/JULIAC_VERSION` of the repository.
 - A C compiler, and `bash` to run the scripts. The tests also need `gfortran`, and optionally `pkg-config` and CMake.
 
 ### Commands
