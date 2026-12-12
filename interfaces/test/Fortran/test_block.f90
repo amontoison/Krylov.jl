@@ -5,24 +5,30 @@
 ! linearly independent columns (block Krylov methods require a full-rank block).
 ! Fortran arrays are column-major, matching the block layout expected by the API.
 !
+! It uses the module krylov of krylov_module.f90 instead of including krylov.f90.
+!
 ! Compile (after building libkrylov):
-!   gfortran -O2 -o test_block interfaces/test/Fortran/test_block.f90 \
+!   gfortran -O2 -c -I interfaces/build/include interfaces/build/include/krylov_module.f90
+!   gfortran -O2 -o test_block interfaces/test/Fortran/test_block.f90 krylov_module.o \
 !       interfaces/build/lib/libkrylov.so -Wl,-rpath,"$PWD/interfaces/build/lib"
 !
 ! Exit code: 0 if all tests pass, 1 otherwise.
 
 program test_block
   use iso_c_binding
+  use krylov
   implicit none
-  include '../../include/krylov.f90'
 
   integer, parameter :: N = 20
   integer, parameter :: P = 3
+  integer(c_int64_t), parameter :: NN = N, PP = P
 
   real(c_double), target :: Xt(N,P), B(N,P), X(N,P)
   type(KrylovOptions), target :: opts
   type(c_ptr)    :: ws
   integer(c_int) :: ret
+  integer(c_int64_t) :: lmsg
+  character(kind=c_char, len=128) :: msg
   integer        :: n_pass, n_fail, i, j, k, niter_cold
   real(c_double) :: t
 
@@ -60,8 +66,8 @@ program test_block
   ! -------------------------------------------------------------------------
   do k = 1, 2
     write(*,'(2A)') names(k), " ..."
-    ret = krylov_block_workspace_create(solvers(k), int(N,c_int), int(N,c_int), &
-                                        int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, &
+    ret = krylov_block_workspace_create(solvers(k), NN, NN, &
+                                        PP, KRYLOV_FLOAT64, KRYLOV_CPU, &
                                         c_null_ptr, ws)
     call check(ret == 0, "workspace created")
 
@@ -75,9 +81,13 @@ program test_block
     call check(krylov_block_niter(ws) > 0,        "block niter is positive")
     call check(krylov_block_elapsed_time(ws) >= 0.0_c_double, "elapsed_time non-negative")
 
-    ret = krylov_block_get_X(ws, c_loc(X), int(N,c_int), int(P,c_int))
+    ret = krylov_block_get_X(ws, c_loc(X), NN, PP)
     call check(ret == 0,                          "block_get_X returns 0")
     call check(maxval(abs(X - Xt)) < 1.0d-6,      "block solution is correct")
+
+    lmsg = krylov_block_status(ws, msg, int(len(msg), c_int64_t))
+    call check(lmsg > 0 .and. msg(lmsg+1:lmsg+1) == c_null_char, "block status is null-terminated")
+    call check(msg(1:lmsg) == "solution good enough given atol and rtol", "block status")
 
     ret = krylov_block_workspace_free(ws)
   end do
@@ -86,14 +96,14 @@ program test_block
   ! Preconditioner (Jacobi: M = diag(A) = 8*I, so M^-1 X = X / 8).
   ! -------------------------------------------------------------------------
   write(*,'(A)') "block_gmres + Jacobi preconditioner ..."
-  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, int(N,c_int), int(N,c_int), &
-                                      int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
+  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, NN, NN, &
+                                      PP, KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
   opts = krylov_default_options()
   opts%atol = 1.0d-10 ; opts%rtol = 1.0d-10 ; opts%itmax = 200_c_int
   ret = krylov_block_solve(ws, c_funloc(cb_block_A), c_funloc(cb_block_M), c_null_funptr, &
                            c_loc(B), c_null_ptr, c_loc(opts))
   call check(krylov_block_is_solved(ws) == 1, "preconditioned block solve converged")
-  ret = krylov_block_get_X(ws, c_loc(X), int(N,c_int), int(P,c_int))
+  ret = krylov_block_get_X(ws, c_loc(X), NN, PP)
   call check(maxval(abs(X - Xt)) < 1.0d-6, "preconditioned block solution is correct")
   ret = krylov_block_workspace_free(ws)
 
@@ -101,14 +111,14 @@ program test_block
   ! Right preconditioner (block_gmres accepts matvec_N).
   ! -------------------------------------------------------------------------
   write(*,'(A)') "block_gmres + right Jacobi preconditioner ..."
-  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, int(N,c_int), int(N,c_int), &
-                                      int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
+  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, NN, NN, &
+                                      PP, KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
   opts = krylov_default_options()
   opts%atol = 1.0d-10 ; opts%rtol = 1.0d-10 ; opts%itmax = 200_c_int
   ret = krylov_block_solve(ws, c_funloc(cb_block_A), c_null_funptr, c_funloc(cb_block_M), &
                            c_loc(B), c_null_ptr, c_loc(opts))
   call check(krylov_block_is_solved(ws) == 1, "right-preconditioned block solve converged")
-  ret = krylov_block_get_X(ws, c_loc(X), int(N,c_int), int(P,c_int))
+  ret = krylov_block_get_X(ws, c_loc(X), NN, PP)
   call check(maxval(abs(X - Xt)) < 1.0d-6, "right-preconditioned block solution is correct")
   ret = krylov_block_workspace_free(ws)
 
@@ -116,8 +126,8 @@ program test_block
   ! Warm start (block_gmres): seeding with the exact solution cuts iterations.
   ! -------------------------------------------------------------------------
   write(*,'(A)') "block_gmres warm start ..."
-  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, int(N,c_int), int(N,c_int), &
-                                      int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
+  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, NN, NN, &
+                                      PP, KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
   opts = krylov_default_options()
   opts%atol = 1.0d-10 ; opts%rtol = 1.0d-10 ; opts%itmax = 200_c_int
   ret = krylov_block_solve(ws, c_funloc(cb_block_A), c_null_funptr, c_null_funptr, &
@@ -125,9 +135,9 @@ program test_block
   niter_cold = krylov_block_niter(ws)
   ret = krylov_block_workspace_free(ws)
 
-  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, int(N,c_int), int(N,c_int), &
-                                      int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
-  ret = krylov_block_warm_start(ws, c_loc(Xt), int(N,c_int), int(P,c_int))
+  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, NN, NN, &
+                                      PP, KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
+  ret = krylov_block_warm_start(ws, c_loc(Xt), NN, PP)
   call check(ret == 0, "block warm_start accepted")
   ret = krylov_block_solve(ws, c_funloc(cb_block_A), c_null_funptr, c_null_funptr, &
                            c_loc(B), c_null_ptr, c_loc(opts))
@@ -139,11 +149,14 @@ program test_block
   ! Error codes.
   ! -------------------------------------------------------------------------
   write(*,'(A)') "block error codes ..."
-  ret = krylov_block_workspace_create(99_c_int, int(N,c_int), int(N,c_int), &
-                                      int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
+  ret = krylov_block_workspace_create(99_c_int, NN, NN, &
+                                      PP, KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
   call check(ret == -2, "unknown block solver returns -2")
-  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, int(N,c_int), int(N,c_int), &
-                                      int(P,c_int), KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
+  lmsg = krylov_last_error(msg, int(len(msg), c_int64_t))
+  call check(msg(1:lmsg) == "krylov_block_workspace_create: invalid solver or dtype", &
+             "message of an unknown block solver")
+  ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, NN, NN, &
+                                      PP, KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
   call check(krylov_block_workspace_free(ws) == 0, "first block free returns 0")
   call check(krylov_block_workspace_free(ws) == 1, "second block free returns 1")
 
@@ -170,24 +183,28 @@ contains
   end subroutine apply_A
 
   ! Block matvec callback:  Y = A * X
-  subroutine cb_block_A(x_ptr, y_ptr, p_in, userdata) bind(c)
+  function cb_block_A(x_ptr, y_ptr, p_in, userdata) bind(c) result(ret)
     type(c_ptr),    value :: x_ptr, y_ptr, userdata
-    integer(c_int), value :: p_in
+    integer(c_int)          :: ret
+    integer(c_int64_t), value :: p_in
     real(c_double), pointer :: xx(:,:), yy(:,:)
     call c_f_pointer(x_ptr, xx, [n_glob, int(p_in)])
     call c_f_pointer(y_ptr, yy, [n_glob, int(p_in)])
     call apply_A(xx, yy, int(p_in))
-  end subroutine cb_block_A
+    ret = 0
+  end function cb_block_A
 
   ! Block preconditioner callback:  Y = M^-1 X  with M = 8*I
-  subroutine cb_block_M(x_ptr, y_ptr, p_in, userdata) bind(c)
+  function cb_block_M(x_ptr, y_ptr, p_in, userdata) bind(c) result(ret)
     type(c_ptr),    value :: x_ptr, y_ptr, userdata
-    integer(c_int), value :: p_in
+    integer(c_int)          :: ret
+    integer(c_int64_t), value :: p_in
     real(c_double), pointer :: xx(:,:), yy(:,:)
     call c_f_pointer(x_ptr, xx, [n_glob, int(p_in)])
     call c_f_pointer(y_ptr, yy, [n_glob, int(p_in)])
     yy = xx / 8.0_c_double
-  end subroutine cb_block_M
+    ret = 0
+  end function cb_block_M
 
   subroutine check(cond, msg)
     logical,      intent(in) :: cond

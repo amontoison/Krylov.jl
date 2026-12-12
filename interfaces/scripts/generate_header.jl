@@ -1,6 +1,7 @@
 #!/usr/bin/env julia
-# Generate the C header interfaces/include/krylov.h and the Fortran include file
-# interfaces/include/krylov.f90 from a single description of the API:
+# Generate the C header interfaces/include/krylov.h, the Fortran include file
+# interfaces/include/krylov.f90 and the Fortran module interfaces/include/krylov_module.f90
+# from a single description of the API:
 #   - the version of Krylov.jl (Project.toml),
 #   - the solver lists of solver_table.jl,
 #   - the option structs KrylovOptionsC and KrylovWorkspaceOptionsC (c_enums.jl),
@@ -18,6 +19,7 @@ include(joinpath(@__DIR__, "..", "src", "LibKrylov.jl"))
 
 const INCLUDE_DIR = joinpath(@__DIR__, "..", "include")
 const DOC_URL = "https://jso.dev/Krylov.jl/dev/interfaces/overview/"
+const COPYRIGHT = "Copyright (c) 2015-present: Alexis Montoison, Dominique Orban, and other contributors"
 
 # ---------------------------------------------------------------------------
 # Enumerations: (C type name, [(constant, value), ...])
@@ -63,32 +65,39 @@ const C_FIELD_TYPE = Dict(Cint => "int", Cdouble => "double")
 const F_FIELD_TYPE = Dict(Cint => "integer(c_int)", Cdouble => "real(c_double)")
 
 # ---------------------------------------------------------------------------
-# Documentation of each function, shared by both headers. "null" stands for
-# NULL in C and for c_null_ptr or c_null_funptr in Fortran.
+# Documentation of each function, shared by both headers. {null} is replaced
+# with NULL in C and c_null_ptr in Fortran, {nullf} with NULL in C and
+# c_null_funptr in Fortran.
 # ---------------------------------------------------------------------------
 const FUNCTION_DOCS = Dict{String,String}(
   "krylov_workspace_create" =>
     "Create a workspace for `solver`, for an m-by-n operator in precision `dtype`.\n" *
-    "`device` must be KRYLOV_CPU. `wopts` can be null to use the defaults.\n" *
-    "Returns 0, -1 on error, or -2 if `solver` or `dtype` is invalid.",
+    "`device` must be KRYLOV_CPU. `wopts` can be {null} to use the defaults.\n" *
+    "Returns 0, -1 on error, or -2 if `solver`, `dtype` or `device` is invalid.",
   "krylov_default_workspace_options" =>
     "Return workspace options set to the solver defaults.",
   "krylov_default_options" =>
     "Return solve options set to the solver defaults.",
   "krylov_get_version" =>
     "Write the version of Krylov.jl compiled into the library.",
+  "krylov_last_error" =>
+    "Copy the message of the last error into `buf`, a buffer of `len` bytes. The\n" *
+    "message is truncated if needed and always ends with a null character.\n" *
+    "Returns the length of the message, or 0 if no error occurred. With `len` = 0,\n" *
+    "nothing is written and only the length is returned. The message is shared by all\n" *
+    "threads.",
   "krylov_solve" =>
     "Solve the linear system with the solver of the workspace.\n" *
     "  matvec_A  : y = A x (required)\n" *
-    "  matvec_At : y = A^H x, null for the solvers that do not use the adjoint\n" *
+    "  matvec_At : y = A^H x, {nullf} for the solvers that do not use the adjoint\n" *
     "  matvec_M  : y = M^-1 x, centered preconditioner of the symmetric solvers and\n" *
-    "              left preconditioner of the others, null for none\n" *
-    "  matvec_N  : y = N^-1 x, right preconditioner, null for none\n" *
+    "              left preconditioner of the others, {nullf} for none\n" *
+    "  matvec_N  : y = N^-1 x, right preconditioner, {nullf} for none\n" *
     "  b         : right-hand side, length m\n" *
-    "  c         : second right-hand side, length n, null if not needed\n" *
+    "  c         : second right-hand side, length n, {null} if not needed\n" *
     "  userdata  : passed unchanged to every callback\n" *
-    "  opts      : solve options, null to use the defaults\n" *
-    "Returns 0, or -1 on error.",
+    "  opts      : solve options, {null} to use the defaults\n" *
+    "Returns 0, -1 on error, or -3 if a callback returned a nonzero value.",
   "krylov_get_x" =>
     "Copy the solution (length n) into `x`. Returns 0, or -1 on error.",
   "krylov_get_y" =>
@@ -102,6 +111,10 @@ const FUNCTION_DOCS = Dict{String,String}(
     "Return the number of iterations of the last solve, or -1 on error.",
   "krylov_elapsed_time" =>
     "Return the duration of the last solve in seconds, or -1.0 on error.",
+  "krylov_status" =>
+    "Copy the status of the last solve into `buf`, for example \"solution good enough\n" *
+    "given atol and rtol\". `buf` and `len` work as in krylov_last_error.\n" *
+    "Returns the length of the status, or -1 if the handle is unknown.",
   "krylov_warm_start" =>
     "Set the initial guess (length n) of the next solve.\n" *
     "Returns 0, -1 on error, or -2 if the solver does not support warm starts.",
@@ -115,17 +128,17 @@ const FUNCTION_DOCS = Dict{String,String}(
     "Returns 0, or 1 if the handle is unknown.",
   "krylov_block_workspace_create" =>
     "Create a workspace for the block solver `solver`, for an m-by-n operator and\n" *
-    "p right-hand sides. `wopts` can be null to use the defaults.\n" *
-    "Returns 0, -1 on error, or -2 if `solver` or `dtype` is invalid.",
+    "p right-hand sides. `wopts` can be {null} to use the defaults.\n" *
+    "Returns 0, -1 on error, or -2 if `solver`, `dtype` or `device` is invalid.",
   "krylov_block_solve" =>
     "Solve A X = B, where B is an m-by-p block.\n" *
     "  matvec_A : Y = A X (required)\n" *
     "  matvec_M : Y = M^-1 X, left preconditioner of block_gmres and centered\n" *
-    "             preconditioner of block_minres, null for none\n" *
-    "  matvec_N : Y = N^-1 X, right preconditioner of block_gmres, null for none\n" *
+    "             preconditioner of block_minres, {nullf} for none\n" *
+    "  matvec_N : Y = N^-1 X, right preconditioner of block_gmres, {nullf} for none\n" *
     "  B        : right-hand sides, m-by-p, column-major\n" *
-    "  opts     : solve options, null to use the defaults\n" *
-    "Returns 0, or -1 on error.",
+    "  opts     : solve options, {null} to use the defaults\n" *
+    "Returns 0, -1 on error, or -3 if a callback returned a nonzero value.",
   "krylov_block_get_X" =>
     "Copy the n-by-p solution block (column-major) into `X`. Returns 0, or -1 on error.",
   "krylov_block_is_solved" =>
@@ -134,9 +147,12 @@ const FUNCTION_DOCS = Dict{String,String}(
     "Return the number of iterations of the last block solve, or -1 on error.",
   "krylov_block_elapsed_time" =>
     "Return the duration of the last block solve in seconds, or -1.0 on error.",
+  "krylov_block_status" =>
+    "Copy the status of the last block solve into `buf`, as krylov_status.\n" *
+    "Returns the length of the status, or -1 if the handle is unknown.",
   "krylov_block_warm_start" =>
     "Set the initial guess (n-by-p block) of the next block solve.\n" *
-    "Returns 0, -1 on error, or -2 if the solver does not support warm starts.",
+    "Returns 0, or -1 on error.",
   "krylov_block_workspace_free" =>
     "Free the block workspace. Returns 0, or 1 if the handle is unknown.",
 )
@@ -149,6 +165,9 @@ end
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+c_doc(text) = replace(text, "{nullf}" => "NULL", "{null}" => "NULL")
+f_doc(text) = replace(text, "{nullf}" => "c_null_funptr", "{null}" => "c_null_ptr")
+
 c_comment(io, text; indent="") = begin
   lines = split(text, '\n')
   if length(lines) == 1
@@ -171,8 +190,10 @@ f_section(io, title) = println(io, "\n  ! ", "-"^71, "\n  ! ", title, "\n  ! ", 
 function f_arg_type(ctype)
   ctype in ENUM_NAMES && return "integer(c_int), value"
   ctype == "int" && return "integer(c_int), value"
+  ctype == "int64_t" && return "integer(c_int64_t), value"
   ctype == "int*" && return "integer(c_int), intent(out)"
-  ctype == "void**" && return "type(c_ptr), intent(out)"
+  ctype == "char*" && return "character(kind=c_char), dimension(*)"
+  endswith(ctype, "**") && return "type(c_ptr), intent(out)"
   ctype in ("KrylovMatvec", "KrylovBlockMatvec") && return "type(c_funptr), value"
   endswith(ctype, "*") && return "type(c_ptr), value"
   error("no Fortran mapping for the C type $ctype")
@@ -182,6 +203,7 @@ end
 function f_ret_type(ctype)
   ctype == "void" && return nothing
   ctype == "int" && return "integer(c_int)"
+  ctype == "int64_t" && return "integer(c_int64_t)"
   ctype == "double" && return "real(c_double)"
   any(s -> s[1] == ctype, STRUCTS) && return "type($ctype)"
   error("no Fortran mapping for the C return type $ctype")
@@ -204,33 +226,44 @@ function f_wrap(prefix, items, suffix; width=88)
   join(lines, "\n")
 end
 
-const NOTICE = "Generated by interfaces/scripts/generate_header.jl. Do not edit."
+const VERSION_STRING = "$(_KV.major).$(_KV.minor).$(_KV.patch)"
+
+# C declaration of an argument: "int64_t n", "const void *b", "KrylovWorkspace **ws".
+function c_decl(ctype, aname)
+  i = findfirst('*', ctype)
+  i === nothing && return "$ctype $aname"
+  return rstrip(ctype[1:i-1]) * " " * ctype[i:end] * aname
+end
 
 # ---------------------------------------------------------------------------
 # krylov.h
 # ---------------------------------------------------------------------------
 function write_c_header(io)
   println(io, """
-/* krylov.h: C interface to Krylov.jl.
- * $NOTICE
+/* krylov.h: C interface to Krylov.jl $VERSION_STRING.
+ *
+ * SPDX-License-Identifier: MPL-2.0
+ * $COPYRIGHT
  *
  * Typical use:
  *
- *   void *ws;
+ *   KrylovWorkspace *ws;
  *   krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
  *   krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, userdata, NULL);
  *   krylov_get_x(ws, x, n);
  *   krylov_workspace_free(ws);
  *
  * All vectors are arrays of the element type selected with KrylovDataType:
- * float, double, float _Complex or double _Complex. In the comments below,
- * "null" means NULL.
+ * float, double, float _Complex or double _Complex. When a function returns
+ * a negative error code, krylov_last_error gives the reason.
  *
  * Documentation: $DOC_URL
  */
 
 #ifndef KRYLOV_H
 #define KRYLOV_H
+
+#include <stdint.h>
 
 #define KRYLOV_VERSION_MAJOR $(_KV.major)
 #define KRYLOV_VERSION_MINOR $(_KV.minor)
@@ -254,7 +287,7 @@ extern "C" {
     names = string.(fieldnames(T))
     decls = [C_FIELD_TYPE[t] * " " * n * ";" for (n, t) in zip(names, fieldtypes(T))]
     w = maximum(length.(decls))
-    c_comment(io, doc)
+    c_comment(io, c_doc(doc))
     println(io, "typedef struct {")
     for (n, d) in zip(names, decls)
       println(io, "  ", rpad(d, w), "  /* ", FIELD_DOCS[n], " */")
@@ -263,14 +296,22 @@ extern "C" {
     k < length(STRUCTS) && println(io)
   end
 
+  c_section(io, "Workspaces")
+  println(io, """
+/* Opaque workspace handles, created by krylov_workspace_create and
+ * krylov_block_workspace_create. */
+typedef struct KrylovWorkspace KrylovWorkspace;
+typedef struct KrylovBlockWorkspace KrylovBlockWorkspace;""")
+
   c_section(io, "Callbacks")
   println(io, """
 /* y = A x, y = A^H x or y = M^-1 x. x and y are owned by the library and are
- * only valid during the call. `userdata` is the pointer given to krylov_solve. */
-typedef void (*KrylovMatvec)(const void *x, void *y, void *userdata);
+ * only valid during the call. `userdata` is the pointer given to krylov_solve.
+ * Return 0 on success. Any other value stops the solve, which returns -3. */
+typedef int (*KrylovMatvec)(const void *x, void *y, void *userdata);
 
 /* Y = A X or Y = M^-1 X for blocks of p columns, stored column-major. */
-typedef void (*KrylovBlockMatvec)(const void *X, void *Y, int p, void *userdata);""")
+typedef int (*KrylovBlockMatvec)(const void *X, void *Y, int64_t p, void *userdata);""")
 
   c_section(io, "Functions")
   block = false
@@ -279,8 +320,8 @@ typedef void (*KrylovBlockMatvec)(const void *X, void *Y, int p, void *userdata)
       c_section(io, "Block solvers (block_gmres and block_minres)")
       block = true
     end
-    c_comment(io, FUNCTION_DOCS[name])
-    items = isempty(args) ? ["void"] : ["$ctype $aname" for (aname, ctype) in args]
+    c_comment(io, c_doc(FUNCTION_DOCS[name]))
+    items = isempty(args) ? ["void"] : [c_decl(ctype, aname) for (aname, ctype) in args]
     println(io, replace(f_wrap("$ret $name(", items, ");"), " &\n" => "\n"), "\n")
   end
 
@@ -297,8 +338,10 @@ end
 # ---------------------------------------------------------------------------
 function write_f_header(io)
   println(io, """
-! krylov.f90: Fortran interface to Krylov.jl.
-! $NOTICE
+! krylov.f90: Fortran interface to Krylov.jl $VERSION_STRING.
+!
+! SPDX-License-Identifier: MPL-2.0
+! $COPYRIGHT
 !
 ! Include this file after `implicit none`, in a program unit that uses iso_c_binding:
 !
@@ -309,8 +352,8 @@ function write_f_header(io)
 !     ...
 !   end program my_program
 !
+! The module krylov of krylov_module.f90 contains the same declarations.
 ! Arrays, option structs and user data are passed with c_loc, callbacks with c_funloc.
-! In the comments below, "null" means c_null_ptr, or c_null_funptr for a callback.
 !
 ! Documentation: $DOC_URL
 
@@ -331,7 +374,7 @@ function write_f_header(io)
     names = string.(fieldnames(T))
     decls = [F_FIELD_TYPE[t] * " :: " * n for (n, t) in zip(names, fieldtypes(T))]
     w = maximum(length.(decls))
-    f_comment(io, doc; indent="  ")
+    f_comment(io, f_doc(doc); indent="  ")
     println(io, "  type, bind(c) :: ", sname)
     for (n, d) in zip(names, decls)
       println(io, "    ", rpad(d, w), "  ! ", FIELD_DOCS[n])
@@ -343,20 +386,23 @@ function write_f_header(io)
   f_section(io, "Callbacks")
   print(io, indent_lines("""
   ! y = A x, y = A^H x or y = M^-1 x. Use c_f_pointer to access x and y.
+  ! Return 0 on success. Any other value stops the solve, which returns -3.
   abstract interface
-    subroutine krylov_matvec(x, y, userdata) bind(c)
+    function krylov_matvec(x, y, userdata) bind(c) result(ret)
       use iso_c_binding
       type(c_ptr), value :: x, y, userdata
-    end subroutine krylov_matvec
+      integer(c_int)     :: ret
+    end function krylov_matvec
   end interface
 
   ! Y = A X or Y = M^-1 X for blocks of p columns.
   abstract interface
-    subroutine krylov_block_matvec(x, y, p, userdata) bind(c)
+    function krylov_block_matvec(x, y, p, userdata) bind(c) result(ret)
       use iso_c_binding
-      type(c_ptr), value :: x, y, userdata
-      integer(c_int), value :: p
-    end subroutine krylov_block_matvec
+      type(c_ptr), value        :: x, y, userdata
+      integer(c_int64_t), value :: p
+      integer(c_int)            :: ret
+    end function krylov_block_matvec
   end interface
   """, "  "))
 
@@ -370,7 +416,7 @@ function write_f_header(io)
       block = true
     end
     println(io)
-    f_comment(io, FUNCTION_DOCS[name]; indent="    ")
+    f_comment(io, f_doc(FUNCTION_DOCS[name]); indent="    ")
     rtype = f_ret_type(ret)
     kind = rtype === nothing ? "subroutine" : "function"
     anames = [a for (a, _) in args]
@@ -389,7 +435,36 @@ function write_f_header(io)
   println(io, "\n  end interface")
 end
 
-for (file, writer) in (("krylov.h", write_c_header), ("krylov.f90", write_f_header))
+# ---------------------------------------------------------------------------
+# krylov_module.f90: the declarations of krylov.f90 in a module
+# ---------------------------------------------------------------------------
+function write_f_module(io)
+  println(io, """
+! krylov_module.f90: Fortran module for Krylov.jl $VERSION_STRING.
+!
+! SPDX-License-Identifier: MPL-2.0
+! $COPYRIGHT
+!
+! Compile this file once, with krylov.f90 in the include path, then `use krylov`:
+!
+!   program my_program
+!     use iso_c_binding
+!     use krylov
+!     implicit none
+!     ...
+!   end program my_program
+!
+! Documentation: $DOC_URL
+
+module krylov
+  use iso_c_binding
+  implicit none
+  include 'krylov.f90'
+end module krylov""")
+end
+
+for (file, writer) in (("krylov.h", write_c_header), ("krylov.f90", write_f_header),
+                       ("krylov_module.f90", write_f_module))
   path = joinpath(INCLUDE_DIR, file)
   mkpath(INCLUDE_DIR)
   text = sprint(writer)

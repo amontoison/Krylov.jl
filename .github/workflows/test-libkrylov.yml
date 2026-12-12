@@ -185,7 +185,7 @@ jobs:
       # -----------------------------------------------------------------------
       # Generate the C and Fortran headers
       # -----------------------------------------------------------------------
-      - name: Generate krylov.h and krylov.f90
+      - name: Generate krylov.h, krylov.f90 and krylov_module.f90
         shell: bash
         run: julia --startup-file=no --project=. interfaces/scripts/generate_header.jl
 
@@ -307,7 +307,7 @@ jobs:
       - name: Run Julia tests
         shell: bash
         run: |
-          julia --startup-file=no --project=. interfaces/test/test_libkrylov.jl
+          julia --startup-file=no --project=. --threads=4 interfaces/test/test_libkrylov.jl
 
       # -----------------------------------------------------------------------
       # Build and run the C and Fortran examples and tests against the bundle,
@@ -316,8 +316,6 @@ jobs:
       # -----------------------------------------------------------------------
       - name: Run C, Fortran, pkg-config and CMake tests
         shell: bash
-        env:
-          KRYLOV_TESTS_STRICT: 1
         run: |
           bash interfaces/scripts/run_bundle_tests.sh \
             interfaces/build \

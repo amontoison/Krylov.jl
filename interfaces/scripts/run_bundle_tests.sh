@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the C and Fortran examples and tests against a libkrylov bundle,
 # then check that the bundle can be consumed through pkg-config and CMake.
+# pkg-config, CMake, gcc and gfortran are required: a missing tool is a failure.
 #
 # Usage: run_bundle_tests.sh <bundle-dir> <library>
 #   <bundle-dir>  root of the bundle (contains include/, lib/ and, on Windows, bin/)
@@ -26,7 +27,8 @@ INCLUDE="$BUNDLE/include"
 LIBPATH="$(dirname "$LIB")"
 VERSION="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$REPO/Project.toml" | head -n 1)"
 
-for f in "$LIB" "$INCLUDE/krylov.h" "$INCLUDE/krylov.f90" \
+for f in "$LIB" "$INCLUDE/krylov.h" "$INCLUDE/krylov.f90" "$INCLUDE/krylov_module.f90" \
+         "$BUNDLE/licenses/LICENSE.md" "$BUNDLE/licenses/README.md" \
          "$BUNDLE/lib/pkgconfig/krylov.pc" \
          "$BUNDLE/lib/cmake/Krylov/KrylovConfig.cmake" \
          "$BUNDLE/lib/cmake/Krylov/KrylovConfigVersion.cmake"; do
@@ -43,7 +45,7 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/include" "$WORK/bin"
 # The Fortran sources do `include '../../include/krylov.f90'`: they are copied to
 # $WORK/src/<name>/, next to $WORK/include which holds the shipped headers.
-cp "$INCLUDE/krylov.h" "$INCLUDE/krylov.f90" "$WORK/include/"
+cp "$INCLUDE/krylov.h" "$INCLUDE/krylov.f90" "$INCLUDE/krylov_module.f90" "$WORK/include/"
 
 # Let the loader find the bundle: PATH for Windows DLLs, LD_LIBRARY_PATH on
 # Linux, DYLD_LIBRARY_PATH on macOS.
@@ -52,18 +54,10 @@ export LD_LIBRARY_PATH="$LIBPATH:$LIBPATH/julia:${LD_LIBRARY_PATH:-}"
 export DYLD_LIBRARY_PATH="$LIBPATH:${DYLD_LIBRARY_PATH:-}"
 
 failures=()
-skipped=()
 
 pass() { echo "PASS $1"; }
 fail() { echo "::error::FAIL $1"; failures+=("$1"); }
-# With KRYLOV_TESTS_STRICT=1 (set in the CI), a missing tool is a failure.
-skip() {
-  if [ "${KRYLOV_TESTS_STRICT:-0}" = 1 ]; then
-    echo "::error::$1 cannot run: $2"; failures+=("$1")
-  else
-    echo "::warning::SKIP $1 ($2)"; skipped+=("$1")
-  fi
-}
+missing() { echo "::error::$1 cannot run: $2"; failures+=("$1"); }
 
 # check_run <name> <exe> [expected-substring...]
 # Runs <exe> and checks its exit status and that its output contains every
@@ -103,19 +97,27 @@ stage() {
   printf '%s\n' "$copy"
 }
 
-# run_test <name> <gcc|gfortran> <source> [expected-substring...]
-# Links directly against the library file, as the CI always did.
+# run_test <name> <gcc|gfortran|gfortran-module> <source> [expected-substring...]
+# Links directly against the library file. With gfortran-module, the module
+# krylov of krylov_module.f90 is compiled first, for the sources that `use krylov`.
 run_test() {
   local name="$1" compiler="$2" src="$3"
   shift 3
   local exe="$WORK/bin/$name" copy ok=1
   copy="$(stage "$name" "$src")"
   echo "::group::$name"
-  if [ "$compiler" = gcc ]; then
-    gcc -O2 -o "$exe" "$copy" -I "$WORK/include" "$LIB" -lm || ok=0
-  else
-    gfortran -O2 -o "$exe" "$copy" "$LIB" || ok=0
-  fi
+  case "$compiler" in
+    gcc)
+      gcc -O2 -pthread -o "$exe" "$copy" -I "$WORK/include" "$LIB" -lm || ok=0 ;;
+    gfortran)
+      gfortran -O2 -o "$exe" "$copy" "$LIB" || ok=0 ;;
+    gfortran-module)
+      local dir
+      dir="$(dirname "$copy")"
+      gfortran -O2 -c -I "$WORK/include" -J "$dir" -o "$dir/krylov_module.o" \
+               "$WORK/include/krylov_module.f90" || ok=0
+      [ $ok = 1 ] && { gfortran -O2 -I "$dir" -o "$exe" "$copy" "$dir/krylov_module.o" "$LIB" || ok=0; } ;;
+  esac
   [ $ok = 1 ] && { check_run "$name" "$exe" "$@" || ok=0; }
   echo "::endgroup::"
   if [ $ok = 1 ]; then pass "$name"; else fail "$name"; fi
@@ -133,11 +135,21 @@ run_test least_squares_c     gcc "$C/least_squares.c"   "Solved: yes" "x = [ 1.0
 run_test test_all_solvers_c  gcc "$CT/test_all_solvers.c"
 run_test test_api_c          gcc "$CT/test_api.c"
 run_test test_block_c        gcc "$CT/test_block.c"
+run_test test_threads_c      gcc "$CT/test_threads.c"
 
 run_test basic_cg_fortran         gfortran "$F/basic_cg.f90"        "Solved: T" "1.00"
 run_test block_gmres_fortran      gfortran "$F/block_gmres.f90"     "Block solved: T"
 run_test test_all_solvers_fortran gfortran "$FT/test_all_solvers.f90"
-run_test test_block_fortran       gfortran "$FT/test_block.f90"
+run_test test_block_fortran       gfortran-module "$FT/test_block.f90"
+
+# ---------------------------------------------------------------------------
+# Licenses: every license text listed in licenses/README.md is in the bundle.
+# ---------------------------------------------------------------------------
+ok=1
+for f in $(grep -oE '`[A-Za-z0-9.-]+\.txt`' "$BUNDLE/licenses/README.md" | tr -d '`' | sort -u); do
+  [ -f "$BUNDLE/licenses/$f" ] || { echo "missing licenses/$f"; ok=0; }
+done
+if [ $ok = 1 ]; then pass licenses; else fail licenses; fi
 
 # ---------------------------------------------------------------------------
 # pkg-config: build basic_cg (C and Fortran) with the flags of krylov.pc only.
@@ -150,7 +162,7 @@ if [ -z "${PKG_CONFIG:-}" ]; then
 fi
 
 if [ -z "$PKG_CONFIG" ]; then
-  skip pkgconfig "no pkg-config on this runner"
+  missing pkgconfig "no pkg-config or pkgconf on this runner"
 else
   echo "::group::pkgconfig"
   ok=1
@@ -184,7 +196,7 @@ fi
 # basic_cg (C and Fortran) against the imported target Krylov::krylov.
 # ---------------------------------------------------------------------------
 if ! command -v cmake > /dev/null 2>&1; then
-  skip cmake "no cmake on this runner"
+  missing cmake "no cmake on this runner"
 else
   echo "::group::cmake"
   ok=1
@@ -259,9 +271,6 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------
-if [ ${#skipped[@]} -gt 0 ]; then
-  echo "Skipped: ${skipped[*]}"
-fi
 if [ ${#failures[@]} -gt 0 ]; then
   echo "::error::${#failures[@]} failing: ${failures[*]}"
   exit 1

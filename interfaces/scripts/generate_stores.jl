@@ -129,8 +129,29 @@ open(out, "w") do io
   # 2. Key index:  handle → UInt8 combo key
   # -----------------------------------------------------------------
   println(io, """
-# Single index: handle → combo key (UInt8, max=$(n_combos-1))
+# Single index: handle → combo key (UInt8, max=$(n_combos-1)).
+# 0xff is returned by _ws_key for an unknown handle.
 const ws_key_store = Dict{Ptr{Cvoid}, UInt8}()
+
+# The tables are read and changed under _lock (defined in LibKrylov.jl), so
+# that workspaces can be created, used and freed from several threads.
+function _ws_key(ws_ptr :: Ptr{Cvoid})
+  lock(_lock)
+  try
+    return get(ws_key_store, ws_ptr, 0xff)
+  finally
+    unlock(_lock)
+  end
+end
+
+function _get(store, ws_ptr :: Ptr{Cvoid})
+  lock(_lock)
+  try
+    return store[ws_ptr]
+  finally
+    unlock(_lock)
+  end
+end
 """)
 
   # -----------------------------------------------------------------
@@ -155,8 +176,13 @@ function _typed_elapsed_time(ws)
   Cdouble(Krylov.elapsed_time(ws))
 end
 
+function _typed_status(ws)
+  ws.stats.status
+end
+
 function _typed_get_x!(ws::Krylov.KrylovWorkspace{T, FC, S}, x_ptr, n) where {T, FC, S}
   x = Krylov.solution(ws, 1)
+  Int(n) == length(x) || throw(DimensionMismatch("the length of x must be the number of columns n"))
   copyto!(unsafe_wrap(Vector{FC}, Ptr{FC}(x_ptr), Int(n)), x)
   Cint(0)
 end
@@ -164,6 +190,7 @@ end
 function _typed_get_y!(ws::Krylov.KrylovWorkspace{T, FC, S}, y_ptr, m) where {T, FC, S}
   Krylov.solution_count(ws) == 2 || return Cint(-2)
   y = Krylov.solution(ws, 2)
+  Int(m) == length(y) || throw(DimensionMismatch("the length of y must be the number of rows m"))
   copyto!(unsafe_wrap(Vector{FC}, Ptr{FC}(y_ptr), Int(m)), y)
   Cint(0)
 end
@@ -172,6 +199,7 @@ function _typed_warm_start!(ws::Krylov.KrylovWorkspace{T, FC, S}, x0_ptr, n) whe
   # Bypass Krylov.warm_start! to avoid trim-incompatible string interpolation in its
   # error path.  We inline the same logic: allocate Δx if needed, copy x0, set flag.
   hasfield(typeof(ws), :Δx) || return Cint(-2)   # solver does not support warm start
+  Int(n) == length(ws.x) || throw(DimensionMismatch("the length of x0 must be the length of the solution x"))
   x0 = unsafe_wrap(Vector{FC}, Ptr{FC}(x0_ptr), Int(n))
   if isempty(ws.Δx)
     ws.Δx = similar(ws.x)
@@ -187,7 +215,8 @@ end
 # nx / ny are the buffer lengths the caller passed; they must match ws.x / ws.y.
 function _typed_warm_start2!(ws::Krylov.KrylovWorkspace{T, FC, S}, x0_ptr, y0_ptr, nx, ny) where {T, FC, S}
   hasfield(typeof(ws), :Δy) || return Cint(-2)   # not a two-solution solver
-  (Int(nx) == length(ws.x) && Int(ny) == length(ws.y)) || return Cint(-1)
+  Int(nx) == length(ws.x) || throw(DimensionMismatch("the length of x0 must be the length of the solution x"))
+  Int(ny) == length(ws.y) || throw(DimensionMismatch("the length of y0 must be the length of the solution y"))
   x0 = unsafe_wrap(Vector{FC}, Ptr{FC}(x0_ptr), Int(nx))
   y0 = unsafe_wrap(Vector{FC}, Ptr{FC}(y0_ptr), Int(ny))
   isempty(ws.Δx) && (ws.Δx = similar(ws.x))
@@ -475,13 +504,13 @@ end
   # Helper: emit the if-elseif header for a dispatch function
   function emit_dispatch(io, fname, sig, guard, branches_expr, fallback)
     println(io, "function $(fname)($(sig))")
-    println(io, "  $(guard) || return $(fallback)")
-    println(io, "  k = ws_key_store[ws_ptr]")
+    println(io, "  k = _ws_key(ws_ptr)")
+    println(io, "  k == 0xff && return $(fallback)")
     first = true
     for (si, (sname, _, _)) in enumerate(SOLVERS)
       for (di, (_, suffix, _, _, _)) in enumerate(DTYPES)
         key  = combo_key(si-1, di-1)
-        sref = "$(store_name(sname, suffix))[ws_ptr]"
+        sref = "_get($(store_name(sname, suffix)), ws_ptr)"
         kw   = first ? "if" : "elseif"
         println(io, "  $(kw) k == 0x$(string(key, base=16, pad=2)); $(branches_expr(sref))")
         first = false
@@ -507,22 +536,27 @@ end
     sref -> "_typed_elapsed_time($(sref))",
     "Cdouble(-1.0)")
 
-  emit_dispatch(io, "_do_get_x!", "ws_ptr :: Ptr{Cvoid}, x_ptr :: Ptr{Cvoid}, n :: Cint",
+  emit_dispatch(io, "_do_status", "ws_ptr :: Ptr{Cvoid}",
+    "haskey(ws_key_store, ws_ptr)",
+    sref -> "_typed_status($(sref))",
+    "\"\"")
+
+  emit_dispatch(io, "_do_get_x!", "ws_ptr :: Ptr{Cvoid}, x_ptr :: Ptr{Cvoid}, n :: Int64",
     "haskey(ws_key_store, ws_ptr)",
     sref -> "_typed_get_x!($(sref), x_ptr, n)",
     "Cint(-1)")
 
-  emit_dispatch(io, "_do_get_y!", "ws_ptr :: Ptr{Cvoid}, y_ptr :: Ptr{Cvoid}, m :: Cint",
+  emit_dispatch(io, "_do_get_y!", "ws_ptr :: Ptr{Cvoid}, y_ptr :: Ptr{Cvoid}, m :: Int64",
     "haskey(ws_key_store, ws_ptr)",
     sref -> "_typed_get_y!($(sref), y_ptr, m)",
     "Cint(-1)")
 
-  emit_dispatch(io, "_do_warm_start!", "ws_ptr :: Ptr{Cvoid}, x0_ptr :: Ptr{Cvoid}, n :: Cint",
+  emit_dispatch(io, "_do_warm_start!", "ws_ptr :: Ptr{Cvoid}, x0_ptr :: Ptr{Cvoid}, n :: Int64",
     "haskey(ws_key_store, ws_ptr)",
     sref -> "_typed_warm_start!($(sref), x0_ptr, n)",
     "Cint(-1)")
 
-  emit_dispatch(io, "_do_warm_start2!", "ws_ptr :: Ptr{Cvoid}, x0_ptr :: Ptr{Cvoid}, y0_ptr :: Ptr{Cvoid}, nx :: Cint, ny :: Cint",
+  emit_dispatch(io, "_do_warm_start2!", "ws_ptr :: Ptr{Cvoid}, x0_ptr :: Ptr{Cvoid}, y0_ptr :: Ptr{Cvoid}, nx :: Int64, ny :: Int64",
     "haskey(ws_key_store, ws_ptr)",
     sref -> "_typed_warm_start2!($(sref), x0_ptr, y0_ptr, nx, ny)",
     "Cint(-1)")
@@ -532,9 +566,9 @@ end
                   "fptr_M :: Ptr{Cvoid}", "fptr_N :: Ptr{Cvoid}", "b_ptr :: Ptr{Cvoid}", "c_ptr :: Ptr{Cvoid}",
                   "userdata :: Ptr{Cvoid}", "opts_ptr :: Ptr{Cvoid}"], ", ")
     println(io, "function _do_solve!($(sig))")
-    println(io, "  haskey(ws_key_store, ws_ptr) || return Cint(-1)")
+    println(io, "  k = _ws_key(ws_ptr)")
+    println(io, "  k == 0xff && return Cint(-1)")
     println(io, "  opts = opts_ptr == C_NULL ? KrylovOptionsC(NaN, NaN, Cint(0), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)) : unsafe_load(Ptr{KrylovOptionsC}(opts_ptr))")
-    println(io, "  k = ws_key_store[ws_ptr]")
     first = true
     for (si, (sname, _, _)) in enumerate(SOLVERS)
       fn = if sname == GPMR_SOLVER;              "_typed_solve_gpmr!"
@@ -554,7 +588,7 @@ end
            end
       for (di, (_, suffix, _, _, _)) in enumerate(DTYPES)
         key  = combo_key(si-1, di-1)
-        sref = "$(store_name(sname, suffix))[ws_ptr]"
+        sref = "_get($(store_name(sname, suffix)), ws_ptr)"
         kw   = first ? "if" : "elseif"
         println(io, "  $(kw) k == 0x$(string(key, base=16, pad=2)); $(fn)($(sref), fptr_A, fptr_At, fptr_M, fptr_N, b_ptr, c_ptr, userdata, opts)")
         first = false
@@ -567,6 +601,8 @@ end
 
   # _do_free! — deletes from the right store AND the key index
   println(io, "function _do_free!(ws_ptr :: Ptr{Cvoid})")
+  println(io, "  lock(_lock)")
+  println(io, "  try")
   println(io, "  haskey(ws_key_store, ws_ptr) || return Cint(1)")
   println(io, "  k = ws_key_store[ws_ptr]")
   println(io, "  delete!(ws_key_store, ws_ptr)")
@@ -580,14 +616,17 @@ end
     end
   end
   println(io, "  end")
-  println(io, "  Cint(0)")
+  println(io, "  return Cint(0)")
+  println(io, "  finally")
+  println(io, "  unlock(_lock)")
+  println(io, "  end")
   println(io, "end")
   println(io)
 
   # _do_create! — dispatch on (solver_int, dtype_int), stores in right dict.
   # Construction-time options (memory / window) come from KrylovWorkspaceOptionsC;
   # each branch passes the kwarg ONLY if the corresponding constructor accepts it.
-  println(io, "function _do_create!(solver_int :: Cint, m :: Cint, n :: Cint,")
+  println(io, "function _do_create!(solver_int :: Cint, m :: Int64, n :: Int64,")
   println(io, "                     dtype_int :: Cint, wopts :: KrylovWorkspaceOptionsC,")
   println(io, "                     ws_out :: Ptr{Ptr{Cvoid}})")
   println(io, "  mem = wopts.memory == 0 ? $(MEMORY_DEFAULT) : Int(wopts.memory)")
@@ -606,7 +645,7 @@ end
       println(io, "  $(kw) solver_int == Cint($(sidx)) && dtype_int == Cint($(dtype_int))")
       println(io, "    ws = Krylov.$(wstype)(Int(m), Int(n), $(S)$(ctor_kw))")
       println(io, "    r  = Base.pointer_from_objref(ws)")
-      println(io, "    $(sref)[r] = ws; ws_key_store[r] = 0x$(string(key, base=16, pad=2))")
+      println(io, "    @lock _lock begin; $(sref)[r] = ws; ws_key_store[r] = 0x$(string(key, base=16, pad=2)); end")
       println(io, "    unsafe_store!(ws_out, r)")
       first = false
     end
@@ -635,8 +674,18 @@ end
     end
     println(io)
   end
-  println(io, "const block_ws_key_store = Dict{Ptr{Cvoid}, UInt8}()")
-  println(io)
+  println(io, """
+const block_ws_key_store = Dict{Ptr{Cvoid}, UInt8}()
+
+function _block_ws_key(ws_ptr :: Ptr{Cvoid})
+  lock(_lock)
+  try
+    return get(block_ws_key_store, ws_ptr, 0xff)
+  finally
+    unlock(_lock)
+  end
+end
+""")
 
   # Generic typed helpers (specialized per concrete block workspace type)
   println(io, """
@@ -655,12 +704,18 @@ function _typed_block_elapsed_time(ws)
   Cdouble(ws.stats.timer)
 end
 
+function _typed_block_status(ws)
+  ws.stats.status
+end
+
 function _typed_block_get_X!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, X_ptr, n, p) where {T, FC, SV, SM}
+  (Int(n), Int(p)) == size(ws.X) || throw(DimensionMismatch("X must be an n×p block"))
   copyto!(unsafe_wrap(Matrix{FC}, Ptr{FC}(X_ptr), (Int(n), Int(p))), ws.X)
   Cint(0)
 end
 
 function _typed_block_warm_start!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, X0_ptr, n, p) where {T, FC, SV, SM}
+  (Int(n), Int(p)) == (ws.n, ws.p) || throw(DimensionMismatch("X0 must be an n×p block"))
   X0 = unsafe_wrap(Matrix{FC}, Ptr{FC}(X0_ptr), (Int(n), Int(p)))
   if size(ws.ΔX) != (ws.n, ws.p)
     ws.ΔX = SM(undef, ws.n, ws.p)
@@ -718,13 +773,13 @@ end
   # Block dispatch helper — emit an if-elseif over block_ws_key_store
   function emit_block_dispatch(io, fname, sig, branches_expr, fallback)
     println(io, "function $(fname)($(sig))")
-    println(io, "  haskey(block_ws_key_store, ws_ptr) || return $(fallback)")
-    println(io, "  k = block_ws_key_store[ws_ptr]")
+    println(io, "  k = _block_ws_key(ws_ptr)")
+    println(io, "  k == 0xff && return $(fallback)")
     first = true
     for (si, (sname, _, _)) in enumerate(BLOCK_SOLVERS)
       for (di, (_, suffix, _, _, _)) in enumerate(DTYPES)
         key  = block_combo_key(si-1, di-1)
-        sref = "$(block_store_name(sname, suffix))[ws_ptr]"
+        sref = "_get($(block_store_name(sname, suffix)), ws_ptr)"
         kw   = first ? "if" : "elseif"
         println(io, "  $(kw) k == 0x$(string(key, base=16, pad=2)); $(branches_expr(sref))")
         first = false
@@ -741,24 +796,26 @@ end
     sref -> "_typed_block_is_solved($(sref))", "Cint(-1)")
   emit_block_dispatch(io, "_do_block_elapsed_time", "ws_ptr :: Ptr{Cvoid}",
     sref -> "_typed_block_elapsed_time($(sref))", "Cdouble(-1.0)")
-  emit_block_dispatch(io, "_do_block_get_X!", "ws_ptr :: Ptr{Cvoid}, X_ptr :: Ptr{Cvoid}, n :: Cint, p :: Cint",
+  emit_block_dispatch(io, "_do_block_status", "ws_ptr :: Ptr{Cvoid}",
+    sref -> "_typed_block_status($(sref))", "\"\"")
+  emit_block_dispatch(io, "_do_block_get_X!", "ws_ptr :: Ptr{Cvoid}, X_ptr :: Ptr{Cvoid}, n :: Int64, p :: Int64",
     sref -> "_typed_block_get_X!($(sref), X_ptr, n, p)", "Cint(-1)")
-  emit_block_dispatch(io, "_do_block_warm_start!", "ws_ptr :: Ptr{Cvoid}, X0_ptr :: Ptr{Cvoid}, n :: Cint, p :: Cint",
+  emit_block_dispatch(io, "_do_block_warm_start!", "ws_ptr :: Ptr{Cvoid}, X0_ptr :: Ptr{Cvoid}, n :: Int64, p :: Int64",
     sref -> "_typed_block_warm_start!($(sref), X0_ptr, n, p)", "Cint(-1)")
 
   # _do_block_solve! — pick block_gmres! / block_minres! per solver
   let sig = join(["ws_ptr :: Ptr{Cvoid}", "fptr_A :: Ptr{Cvoid}", "fptr_M :: Ptr{Cvoid}", "fptr_N :: Ptr{Cvoid}",
                   "B_ptr :: Ptr{Cvoid}", "userdata :: Ptr{Cvoid}", "opts_ptr :: Ptr{Cvoid}"], ", ")
     println(io, "function _do_block_solve!($(sig))")
-    println(io, "  haskey(block_ws_key_store, ws_ptr) || return Cint(-1)")
+    println(io, "  k = _block_ws_key(ws_ptr)")
+    println(io, "  k == 0xff && return Cint(-1)")
     println(io, "  opts = opts_ptr == C_NULL ? KrylovOptionsC(NaN, NaN, Cint(0), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)) : unsafe_load(Ptr{KrylovOptionsC}(opts_ptr))")
-    println(io, "  k = block_ws_key_store[ws_ptr]")
     first = true
     for (si, (sname, _, _)) in enumerate(BLOCK_SOLVERS)
       fn = sname in BLOCK_MN_SOLVERS ? "_typed_block_solve_mn!" : "_typed_block_solve!"
       for (di, (_, suffix, _, _, _)) in enumerate(DTYPES)
         key  = block_combo_key(si-1, di-1)
-        sref = "$(block_store_name(sname, suffix))[ws_ptr]"
+        sref = "_get($(block_store_name(sname, suffix)), ws_ptr)"
         kw   = first ? "if" : "elseif"
         println(io, "  $(kw) k == 0x$(string(key, base=16, pad=2)); $(fn)($(sref), fptr_A, fptr_M, fptr_N, B_ptr, userdata, opts)")
         first = false
@@ -771,6 +828,8 @@ end
 
   # _do_block_free!
   println(io, "function _do_block_free!(ws_ptr :: Ptr{Cvoid})")
+  println(io, "  lock(_lock)")
+  println(io, "  try")
   println(io, "  haskey(block_ws_key_store, ws_ptr) || return Cint(1)")
   println(io, "  k = block_ws_key_store[ws_ptr]")
   println(io, "  delete!(block_ws_key_store, ws_ptr)")
@@ -784,12 +843,15 @@ end
     end
   end
   println(io, "  end")
-  println(io, "  Cint(0)")
+  println(io, "  return Cint(0)")
+  println(io, "  finally")
+  println(io, "  unlock(_lock)")
+  println(io, "  end")
   println(io, "end")
   println(io)
 
   # _do_block_create! — dispatch on (solver_int, dtype_int); takes block size p
-  println(io, "function _do_block_create!(solver_int :: Cint, m :: Cint, n :: Cint, p :: Cint,")
+  println(io, "function _do_block_create!(solver_int :: Cint, m :: Int64, n :: Int64, p :: Int64,")
   println(io, "                           dtype_int :: Cint, wopts :: KrylovWorkspaceOptionsC,")
   println(io, "                           ws_out :: Ptr{Ptr{Cvoid}})")
   println(io, "  mem = wopts.memory == 0 ? $(BLOCK_MEMORY_DEFAULT) : Int(wopts.memory)")
@@ -803,7 +865,7 @@ end
       println(io, "  $(kw) solver_int == Cint($(si-1)) && dtype_int == Cint($(dtype_int))")
       println(io, "    ws = Krylov.$(wstype)(Int(m), Int(n), Int(p), $(S), Matrix{$(FC)}$(ctor_kw))")
       println(io, "    r  = Base.pointer_from_objref(ws)")
-      println(io, "    $(sref)[r] = ws; block_ws_key_store[r] = 0x$(string(key, base=16, pad=2))")
+      println(io, "    @lock _lock begin; $(sref)[r] = ws; block_ws_key_store[r] = 0x$(string(key, base=16, pad=2)); end")
       println(io, "    unsafe_store!(ws_out, r)")
       first = false
     end

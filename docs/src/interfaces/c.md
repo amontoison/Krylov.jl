@@ -17,7 +17,7 @@ The program [`examples/C/block_gmres.c`](https://github.com/JuliaSmoothOptimizer
 #define P 3     /* number of right-hand sides (block width) */
 
 /* Block matvec:  Y = A * X  for a block of p columns (column-major). */
-static void block_A(const void *Xv, void *Yv, int p, void *userdata)
+static int block_A(const void *Xv, void *Yv, int64_t p, void *userdata)
 {
   const double *X = (const double *)Xv;
   double       *Y = (double *)Yv;
@@ -31,6 +31,7 @@ static void block_A(const void *Xv, void *Yv, int p, void *userdata)
       if (i < n - 1) y[i] -= x[i+1];
     }
   }
+  return 0;
 }
 
 int main(void)
@@ -46,7 +47,7 @@ int main(void)
     }
   block_A(Xtrue, B, p, &n);
 
-  void *ws = NULL;
+  KrylovBlockWorkspace *ws = NULL;
   krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, n, n, p,
                                 KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
 
@@ -82,7 +83,7 @@ The program [`examples/C/preconditioning.c`](https://github.com/JuliaSmoothOptim
 
 typedef struct { int n; double diag[N]; double off; } Tri;
 
-static void matvec_A(const void *xv, void *yv, void *userdata)
+static int matvec_A(const void *xv, void *yv, void *userdata)
 {
   const double *x = (const double *)xv;
   double       *y = (double *)yv;
@@ -92,15 +93,17 @@ static void matvec_A(const void *xv, void *yv, void *userdata)
     if (i > 0)        y[i] += A->off * x[i-1];
     if (i < A->n - 1) y[i] += A->off * x[i+1];
   }
+  return 0;
 }
 
 /* y = M⁻¹ x with M = diag(A): apply the INVERSE, i.e. divide by the diagonal. */
-static void precond_M(const void *xv, void *yv, void *userdata)
+static int precond_M(const void *xv, void *yv, void *userdata)
 {
   const double *x = (const double *)xv;
   double       *y = (double *)yv;
   const Tri    *A = (const Tri *)userdata;
   for (int i = 0; i < A->n; i++) y[i] = x[i] / A->diag[i];
+  return 0;
 }
 
 int main(void)
@@ -112,7 +115,7 @@ int main(void)
   for (int i = 0; i < N; i++) x_true[i] = 1.0;
   matvec_A(x_true, b, &A);
 
-  void *ws = NULL;
+  KrylovWorkspace *ws = NULL;
   krylov_workspace_create(KRYLOV_CAR, N, N, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
 
   KrylovOptions opts = krylov_default_options();
@@ -144,7 +147,7 @@ The program [`examples/C/least_squares.c`](https://github.com/JuliaSmoothOptimiz
 typedef struct { int m, n; const double *A; } Mat;  /* A row-major, m x n */
 
 /* y = A * x   (x length n, y length m) */
-static void matvec_A(const void *xv, void *yv, void *ud)
+static int matvec_A(const void *xv, void *yv, void *ud)
 {
   const double *x = (const double *)xv; double *y = (double *)yv;
   const Mat *A = (const Mat *)ud;
@@ -153,10 +156,11 @@ static void matvec_A(const void *xv, void *yv, void *ud)
     for (int j = 0; j < A->n; j++) s += A->A[i*A->n + j] * x[j];
     y[i] = s;
   }
+  return 0;
 }
 
 /* y = Aᴴ x = Aᵀ x   (x length m, y length n) */
-static void matvec_At(const void *xv, void *yv, void *ud)
+static int matvec_At(const void *xv, void *yv, void *ud)
 {
   const double *x = (const double *)xv; double *y = (double *)yv;
   const Mat *A = (const Mat *)ud;
@@ -165,6 +169,7 @@ static void matvec_At(const void *xv, void *yv, void *ud)
     for (int i = 0; i < A->m; i++) s += A->A[i*A->n + j] * x[i];
     y[j] = s;
   }
+  return 0;
 }
 
 int main(void)
@@ -175,7 +180,7 @@ int main(void)
   double x_true[N] = {1.0, 2.0, 3.0}, b[M], x[N];
   matvec_A(x_true, b, &mat);                 // consistent RHS
 
-  void *ws = NULL;
+  KrylovWorkspace *ws = NULL;
   krylov_workspace_create(KRYLOV_LSMR, M, N, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
 
   KrylovOptions opts = krylov_default_options();
@@ -197,5 +202,6 @@ int main(void)
 The CI also compiles and runs the following programs of the repository.
 
 - [`test/C/test_all_solvers.c`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/C/test_all_solvers.c) runs every solver on symmetric positive definite, non-symmetric and least-squares problems.
-- [`test/C/test_api.c`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/C/test_api.c) tests the options, preconditioners, warm starts, reuse of a workspace, error codes and single precision.
+- [`test/C/test_api.c`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/C/test_api.c) tests the options, preconditioners, warm starts, reuse of a workspace, error codes and messages, status and single precision.
+- `interfaces/test/C/test_threads.c` creates, uses and frees workspaces from several threads at the same time.
 - [`test/C/test_block.c`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/C/test_block.c) tests `block_gmres` and `block_minres`.

@@ -50,16 +50,18 @@ typedef struct {
     int m, n;
 } MatData;
 
-static void cb_A(const void *xv, void *yv, void *ud)
+static int cb_A(const void *xv, void *yv, void *ud)
 {
     const MatData *d = (const MatData *)ud;
     matvec_dense(d->A, d->m, d->n, (const double *)xv, (double *)yv);
+    return 0;
 }
 
-static void cb_At(const void *xv, void *yv, void *ud)
+static int cb_At(const void *xv, void *yv, void *ud)
 {
     const MatData *d = (const MatData *)ud;
     matvec_dense(d->At, d->n, d->m, (const double *)xv, (double *)yv);
+    return 0;
 }
 
 /* -------------------------------------------------------------------------
@@ -192,7 +194,7 @@ static int run_test(const SolverInfo *info,
     default:          data = ls_data;   b = ls_b;      c = NULL;      m = M; n = N; break;
     }
 
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     KrylovWorkspaceOptions wopts = krylov_default_workspace_options();
     int ret = krylov_workspace_create(info->solver, m, n,
                                       KRYLOV_FLOAT64, KRYLOV_CPU, &wopts, &ws);

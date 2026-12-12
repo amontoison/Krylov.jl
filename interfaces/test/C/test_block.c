@@ -34,7 +34,7 @@ static int n_pass = 0, n_fail = 0;
     } while (0)
 
 /* y = A * X for a block of p columns, A = tridiag(-1, 8, -1), column-major. */
-static void block_A(const void *Xv, void *Yv, int p, void *ud)
+static int block_A(const void *Xv, void *Yv, int64_t p, void *ud)
 {
     const double *X = (const double *)Xv;
     double       *Y = (double *)Yv;
@@ -48,15 +48,17 @@ static void block_A(const void *Xv, void *Yv, int p, void *ud)
             if (i < n - 1) y[i] -= x[i+1];
         }
     }
+    return 0;
 }
 
 /* Y = M^{-1} X with M = diag(A) = 8*I  (Jacobi preconditioner). */
-static void block_M(const void *Xv, void *Yv, int p, void *ud)
+static int block_M(const void *Xv, void *Yv, int64_t p, void *ud)
 {
     const double *X = (const double *)Xv;
     double       *Y = (double *)Yv;
     int n = *(const int *)ud;
     for (int k = 0; k < n * p; k++) Y[k] = X[k] / 8.0;
+    return 0;
 }
 
 /* X_true with independent columns: col 0 = 1, col 1 = i/n, col 2 = (i/n)^2. */
@@ -93,7 +95,7 @@ static void test_block_solver(KrylovBlockSolverType solver, const char *name)
     fill_xtrue(Xtrue, n, p);
     make_rhs(Xtrue, B, n, p);
 
-    void *ws = NULL;
+    KrylovBlockWorkspace *ws = NULL;
     int ret = krylov_block_workspace_create(solver, n, n, p,
                                             KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     CHECK(ret == 0, "block workspace created");
@@ -121,7 +123,7 @@ static void test_block_preconditioner(void)
     fill_xtrue(Xtrue, n, p);
     make_rhs(Xtrue, B, n, p);
 
-    void *ws = NULL;
+    KrylovBlockWorkspace *ws = NULL;
     krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, n, n, p,
                                   KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     KrylovOptions o = krylov_default_options();
@@ -151,7 +153,7 @@ static void test_block_warm_start(void)
     fill_xtrue(Xtrue, n, p);
     make_rhs(Xtrue, B, n, p);
 
-    void *ws = NULL;
+    KrylovBlockWorkspace *ws = NULL;
     krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, n, n, p,
                                   KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     KrylovOptions o = krylov_default_options();
@@ -181,7 +183,7 @@ static void test_block_memory(void)
 
     KrylovWorkspaceOptions w = krylov_default_workspace_options();
     w.memory = 4;
-    void *ws = NULL;
+    KrylovBlockWorkspace *ws = NULL;
     krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, n, n, p,
                                   KRYLOV_FLOAT64, KRYLOV_CPU, &w, &ws);
     KrylovOptions o = krylov_default_options();
@@ -197,7 +199,7 @@ static void test_block_errors(void)
 {
     printf("block error codes ...\n");
     int n = N, p = P;
-    void *ws = NULL;
+    KrylovBlockWorkspace *ws = NULL;
     int ret = krylov_block_workspace_create((KrylovBlockSolverType)99, n, n, p,
                                             KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     CHECK(ret == -2, "unknown block solver returns -2");

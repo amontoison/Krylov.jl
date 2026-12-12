@@ -5,26 +5,32 @@ This page documents the C and Fortran API of `libkrylov`. The [overview](@ref ov
 ## [API overview](@id ref-api-overview)
 
 ```c
-// Callback signature: computes y = A * x, y = Aᴴ * x or y = M⁻¹ * x
-typedef void (*KrylovMatvec)(const void *x, void *y, void *userdata);
+// Opaque handle of a workspace
+typedef struct KrylovWorkspace KrylovWorkspace;
+
+// Callback signature: computes y = A * x, y = Aᴴ * x or y = M⁻¹ * x, returns 0
+typedef int (*KrylovMatvec)(const void *x, void *y, void *userdata);
 
 // Library version (same values as the KRYLOV_VERSION_* macros)
 void krylov_get_version(int *major, int *minor, int *patch);
+
+// Message of the last error
+int64_t krylov_last_error(char *buf, int64_t len);
 
 // Workspace options (memory, window), see Options below
 KrylovWorkspaceOptions krylov_default_workspace_options(void);
 
 int krylov_workspace_create(KrylovSolverType solver,   // KRYLOV_CG, KRYLOV_GMRES, ...
-                            int m, int n,
+                            int64_t m, int64_t n,
                             KrylovDataType dtype,      // KRYLOV_FLOAT64, ...
                             KrylovDeviceType device,   // KRYLOV_CPU
                             const KrylovWorkspaceOptions *wopts, // NULL = defaults
-                            void **ws);
+                            KrylovWorkspace **ws);
 
 // Solve options (atol, rtol, itmax, ...), see Options below
 KrylovOptions krylov_default_options(void);
 
-int krylov_solve(void *ws,
+int krylov_solve(KrylovWorkspace *ws,
                  KrylovMatvec matvec_A,   // required
                  KrylovMatvec matvec_At,  // NULL if not needed
                  KrylovMatvec matvec_M,   // left/centered preconditioner, NULL = none
@@ -34,15 +40,19 @@ int krylov_solve(void *ws,
                  void *userdata,
                  const KrylovOptions *opts); // NULL = solver defaults
 
-int    krylov_get_x(void *ws, void *x, int n);
-int    krylov_get_y(void *ws, void *y, int m);
-int    krylov_is_solved(void *ws);         // 1 = converged
-int    krylov_niter(void *ws);
-double krylov_elapsed_time(void *ws);
-int    krylov_warm_start(void *ws, const void *x0, int n);
-int    krylov_warm_start2(void *ws, const void *x0, const void *y0, int nx, int ny);
-int    krylov_workspace_free(void *ws);
+int     krylov_get_x(KrylovWorkspace *ws, void *x, int64_t n);
+int     krylov_get_y(KrylovWorkspace *ws, void *y, int64_t m);
+int     krylov_is_solved(KrylovWorkspace *ws);         // 1 = converged
+int     krylov_niter(KrylovWorkspace *ws);
+double  krylov_elapsed_time(KrylovWorkspace *ws);
+int64_t krylov_status(KrylovWorkspace *ws, char *buf, int64_t len);
+int     krylov_warm_start(KrylovWorkspace *ws, const void *x0, int64_t n);
+int     krylov_warm_start2(KrylovWorkspace *ws, const void *x0, const void *y0,
+                           int64_t nx, int64_t ny);
+int     krylov_workspace_free(KrylovWorkspace *ws);
 ```
+
+Sizes are `int64_t` (`integer(c_int64_t)` in Fortran), so the dimensions are not limited to 2³¹ - 1.
 
 The block solvers have their own set of functions, described in [Block Krylov solvers](@ref ref-block).
 
@@ -52,15 +62,18 @@ The block solvers have their own set of functions, described in [Block Krylov so
 
 ## [The matvec callbacks](@id ref-callbacks)
 
-A callback receives three raw pointers and returns nothing:
+A callback receives three raw pointers and returns an `int`:
 
 ```c
-void matvec(const void *x, void *y, void *userdata);
+int matvec(const void *x, void *y, void *userdata);
 ```
 
 - `x` is the input vector (read-only). `y` is the output vector you must fill. `userdata` is the opaque pointer you handed to `krylov_solve`, forwarded unchanged to every callback. Use it to carry whatever your product needs (the matrix, problem sizes, scratch buffers).
 - Both vectors point to arrays of the element type you chose at creation (`double`, `float`, `double _Complex`, `float _Complex`). Cast them accordingly before use.
 - The library owns `x` and `y`. Do not keep, free, or resize them. They are valid only for the duration of the call.
+- The callback returns `0` on success. Any other value stops the solve, and `krylov_solve` returns `-3`. This is the way to report an error, for example a preconditioner that failed to factorize a matrix. The value returned by the callback appears in the message of `krylov_last_error`.
+
+In Fortran, a callback is a `bind(c)` function that returns an `integer(c_int)`.
 
 The four slots play different roles, and their vector lengths follow the operator shape (`m` rows, `n` columns):
 
@@ -155,37 +168,55 @@ krylov_workspace_create(KRYLOV_DQGMRES, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, &wopts
 
 ## [Return codes](@id ref-return-codes)
 
-All functions return an `int`, except `krylov_elapsed_time`, which returns a `double`:
+Most functions return an `int`:
 
 | Function | Success | Other values |
 |----------|:-------:|--------------|
-| `krylov_workspace_create` | `0` | `-1` internal error, `-2` invalid `solver` or `dtype` |
-| `krylov_solve` | `0` | `-1` error during the solve |
-| `krylov_get_x` | `0` | `-1` error (bad handle or size) |
+| `krylov_workspace_create` | `0` | `-1` error, `-2` invalid `solver`, `dtype` or `device` |
+| `krylov_solve` | `0` | `-1` error during the solve, `-3` a callback returned a nonzero value |
+| `krylov_get_x` | `0` | `-1` error (unknown handle or wrong size) |
 | `krylov_get_y` | `0` | `-1` error, `-2` solver has a single solution |
 | `krylov_warm_start` | `0` | `-1` error, `-2` solver does not support warm start |
 | `krylov_warm_start2` | `0` | `-1` error, `-2` solver has a single solution |
-| `krylov_workspace_free` | `0` | `1` handle not found |
-| `krylov_is_solved` | `1` converged | `0` not converged, `-1` error |
-| `krylov_niter` | iteration count | `-1` error |
-| `krylov_elapsed_time` | seconds (`double`) | `-1.0` error |
+| `krylov_workspace_free` | `0` | `1` unknown handle |
+| `krylov_is_solved` | `1` converged | `0` not converged, `-1` unknown handle |
+| `krylov_niter` | iteration count | `-1` unknown handle |
+| `krylov_elapsed_time` | seconds (`double`) | `-1.0` unknown handle |
+| `krylov_status` | length of the status (`int64_t`) | `-1` unknown handle |
+| `krylov_last_error` | length of the message (`int64_t`) | |
 
 The block functions (`krylov_block_*`) follow the same conventions.
 
 Check the return codes of `krylov_workspace_create` and `krylov_solve` before reading the results. A nonzero return code from `krylov_solve` means that the solve failed. If it returned `0`, `krylov_is_solved` tells whether the solver converged. A value of `0` means that it stopped before reaching the tolerances, for example after `itmax` iterations.
 
+## [Status of a solve](@id ref-status)
+
+`krylov_status` copies a short description of how the last solve ended, such as `"solution good enough given atol and rtol"` or `"maximum number of iterations exceeded"`. It is the `status` field of the statistics of Krylov.jl. It works like `krylov_last_error`, described below.
+
+The residual norm is not available through the C interface. Most solvers only record the residual norms when the history is kept (`history = true` in Julia), which the C interface does not enable, and the quantity that they monitor differs from one solver to another. To check a solution, compute the residual `b - A x` with your own operator.
+
 ## [Error handling and safety](@id ref-errors)
 
-Errors are only reported through the return codes. An exception raised in Julia during a call is caught and turned into the return code `-1`, so it never crosses the C boundary. Its message is not reported.
+Errors are reported through the return codes. An exception raised in Julia during a call is caught and turned into a negative return code, so it never crosses the C boundary. The message of the last error is then available through `krylov_last_error`:
 
-The library cannot detect the following errors, which are the responsibility of the caller:
+```c
+if (krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &data, NULL) != 0) {
+  char msg[256];
+  krylov_last_error(msg, sizeof msg);
+  fprintf(stderr, "%s\n", msg);  // for example "krylov_solve: a callback returned 2"
+}
+```
 
-- Buffers that are too small. The library assumes that `b` and the callback buffers have the dimensions given when the workspace was created. A shorter buffer leads to an out-of-bounds access, with undefined behavior.
+The message is copied into the buffer, truncated if needed, and always ends with a null character. The function returns the length of the full message, so a call with `len = 0` gives the size of the buffer to allocate. The message starts with the name of the function that failed and is kept until the next error. There is a single message for the whole process, so with several threads it may come from another thread.
+
+The library checks the handles and the lengths given to `krylov_get_x`, `krylov_get_y`, `krylov_warm_start`, `krylov_warm_start2`, `krylov_block_get_X` and `krylov_block_warm_start`. It cannot detect the following errors, which are the responsibility of the caller:
+
+- Buffers that are shorter than announced. The library assumes that `b`, `c`, the buffers of the callbacks and the buffers given to the accessors have the dimensions of the workspace. A shorter buffer leads to an out-of-bounds access, with undefined behavior.
 - A crash inside a callback. The callbacks are native code of the caller, so a segmentation fault there stops the whole process, and Julia cannot catch it.
 
 ### Thread safety
 
-The library is not thread-safe, because workspaces are recorded in global tables. `krylov_workspace_create` and `krylov_workspace_free` must not run at the same time as any other call to `libkrylov`. Solves on different workspaces can run in different threads, provided that no workspace is created or freed meanwhile and that the callbacks are thread-safe.
+The library can be called from several threads. The tables that record the workspaces are protected by a lock, so workspaces can be created, used and freed from different threads at the same time. A given workspace must only be used by one thread at a time, and the callbacks must be thread-safe if the solves run in parallel.
 
 ## [Warm start](@id ref-warm-start)
 
@@ -224,29 +255,36 @@ See [Preconditioners](@ref preconditioners) for guidance on choosing one.
 ```c
 typedef enum { KRYLOV_BLOCK_GMRES = 0, KRYLOV_BLOCK_MINRES = 1 } KrylovBlockSolverType;
 
-// Block matvec: computes Y = A * X or Y = M⁻¹ * X for a block of p columns.
+// Opaque handle of a block workspace
+typedef struct KrylovBlockWorkspace KrylovBlockWorkspace;
+
+// Block matvec: computes Y = A * X or Y = M⁻¹ * X for a block of p columns, returns 0.
 //   X : input  block (n*p, column-major)
 //   Y : output block (m*p, column-major)
 //   p : number of columns
-typedef void (*KrylovBlockMatvec)(const void *X, void *Y, int p, void *userdata);
+typedef int (*KrylovBlockMatvec)(const void *X, void *Y, int64_t p, void *userdata);
 
-int    krylov_block_workspace_create(KrylovBlockSolverType solver, int m, int n, int p,
-                                     KrylovDataType dtype, KrylovDeviceType device,
-                                     const KrylovWorkspaceOptions *wopts, void **ws);
-int    krylov_block_solve(void *ws, KrylovBlockMatvec matvec_A,
-                          KrylovBlockMatvec matvec_M,  // left (block_gmres) or centered (block_minres), NULL = none
-                          KrylovBlockMatvec matvec_N,  // right (block_gmres only), NULL = none
-                          const void *B, void *userdata, const KrylovOptions *opts);
-int    krylov_block_get_X(void *ws, void *X, int n, int p);
-int    krylov_block_is_solved(void *ws);
-int    krylov_block_niter(void *ws);
-double krylov_block_elapsed_time(void *ws);
-int    krylov_block_warm_start(void *ws, const void *X0, int n, int p);
-int    krylov_block_workspace_free(void *ws);
+int     krylov_block_workspace_create(KrylovBlockSolverType solver,
+                                      int64_t m, int64_t n, int64_t p,
+                                      KrylovDataType dtype, KrylovDeviceType device,
+                                      const KrylovWorkspaceOptions *wopts,
+                                      KrylovBlockWorkspace **ws);
+int     krylov_block_solve(KrylovBlockWorkspace *ws, KrylovBlockMatvec matvec_A,
+                           KrylovBlockMatvec matvec_M,  // left (block_gmres) or centered (block_minres), NULL = none
+                           KrylovBlockMatvec matvec_N,  // right (block_gmres only), NULL = none
+                           const void *B, void *userdata, const KrylovOptions *opts);
+int     krylov_block_get_X(KrylovBlockWorkspace *ws, void *X, int64_t n, int64_t p);
+int     krylov_block_is_solved(KrylovBlockWorkspace *ws);
+int     krylov_block_niter(KrylovBlockWorkspace *ws);
+double  krylov_block_elapsed_time(KrylovBlockWorkspace *ws);
+int64_t krylov_block_status(KrylovBlockWorkspace *ws, char *buf, int64_t len);
+int     krylov_block_warm_start(KrylovBlockWorkspace *ws, const void *X0, int64_t n, int64_t p);
+int     krylov_block_workspace_free(KrylovBlockWorkspace *ws);
 ```
 
 The differences with the other solvers are:
 
+- The handles have the type `KrylovBlockWorkspace *`, distinct from `KrylovWorkspace *`, so the compiler rejects a block handle given to `krylov_solve`.
 - Blocks are stored by columns, like a Fortran or LAPACK matrix. Entry `(i, j)` of an `n×p` block is at offset `i + j*n`. This applies to `B`, `X`, `X0`, and to the blocks `X` and `Y` of the callbacks.
 - The callback receives the number of columns `p` and applies `A` to all of them in one call.
 - `B` must have full column rank. The block methods orthonormalize the right-hand sides, so linearly dependent columns, such as a repeated right-hand side, cause a breakdown.

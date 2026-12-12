@@ -150,7 +150,7 @@ contains
     cur_m = m
     cur_n = n
 
-    ret = krylov_workspace_create(solver, int(m, c_int), int(n, c_int), &
+    ret = krylov_workspace_create(solver, int(m, c_int64_t), int(n, c_int64_t), &
                                   KRYLOV_FLOAT64, KRYLOV_CPU, c_null_ptr, ws)
     if (ret /= 0) then
       write(*,'(A,I0)') "FAIL  workspace_create returned ", ret
@@ -188,7 +188,7 @@ contains
 
     ! Check x ≈ ones
     allocate(x(n))
-    ret = krylov_get_x(ws, c_loc(x), int(n, c_int))
+    ret = krylov_get_x(ws, c_loc(x), int(n, c_int64_t))
     err = 0.0_c_double
     do i = 1, n
       err = err + (x(i) - 1.0_c_double)**2
@@ -205,7 +205,7 @@ contains
     ! Check y is finite when expected
     if (has_y) then
       allocate(y(y_size))
-      ret = krylov_get_y(ws, c_loc(y), int(y_size, c_int))
+      ret = krylov_get_y(ws, c_loc(y), int(y_size, c_int64_t))
       if (ret /= 0) then
         write(*,'(A,I0)') "FAIL  krylov_get_y returned ", ret
         deallocate(y)
@@ -226,23 +226,27 @@ contains
     n_pass = n_pass + 1
   end subroutine run
 
-  subroutine cb_matvec_A(x_ptr, y_ptr, userdata) bind(c)
+  function cb_matvec_A(x_ptr, y_ptr, userdata) bind(c) result(ret)
     use iso_c_binding
     type(c_ptr), value :: x_ptr, y_ptr, userdata
+    integer(c_int)          :: ret
     real(c_double), pointer :: x(:), y(:)
     call c_f_pointer(x_ptr, x, [cur_n])
     call c_f_pointer(y_ptr, y, [cur_m])
     call matvec(cur_A, cur_m, cur_n, x, y)
-  end subroutine cb_matvec_A
+    ret = 0
+  end function cb_matvec_A
 
-  subroutine cb_matvec_At(x_ptr, y_ptr, userdata) bind(c)
+  function cb_matvec_At(x_ptr, y_ptr, userdata) bind(c) result(ret)
     use iso_c_binding
     type(c_ptr), value :: x_ptr, y_ptr, userdata
+    integer(c_int)          :: ret
     real(c_double), pointer :: x(:), y(:)
     call c_f_pointer(x_ptr, x, [cur_m])
     call c_f_pointer(y_ptr, y, [cur_n])
     call matvec(cur_At, cur_n, cur_m, x, y)
-  end subroutine cb_matvec_At
+    ret = 0
+  end function cb_matvec_At
 
   ! ---------------------------------------------------------------------------
   ! Dense matrix-vector product: y = A(m x n, row-major) * x(n)

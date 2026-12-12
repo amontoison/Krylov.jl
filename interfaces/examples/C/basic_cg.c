@@ -35,7 +35,7 @@ typedef struct {
 } TriDiag;
 
 /* Matvec callback:  y = A * x  */
-static void matvec_A(const void *xv, void *yv, void *userdata)
+static int matvec_A(const void *xv, void *yv, void *userdata)
 {
   const double *x  = (const double *)xv;
   double       *y  = (double *)yv;
@@ -47,6 +47,7 @@ static void matvec_A(const void *xv, void *yv, void *userdata)
     if (i > 0)   y[i] += A->off[i-1] * x[i-1];
     if (i < n-1) y[i] += A->off[i]   * x[i+1];
   }
+  return 0;
 }
 
 /* -------------------------------------------------------------------------
@@ -70,7 +71,7 @@ int main(void)
   /* -----------------------------------------------------------------------
    * Create workspace for CG, double precision, CPU
    * --------------------------------------------------------------------- */
-  void *ws = NULL;
+  KrylovWorkspace *ws = NULL;
   int ret = krylov_workspace_create(KRYLOV_CG, N, N,
                                     KRYLOV_FLOAT64, KRYLOV_CPU,
                                     NULL,    /* workspace options (NULL = defaults) */

@@ -11,7 +11,7 @@ program basic_cg
   implicit none
   include '../../include/krylov.f90'
 
-  integer, parameter :: n = 5
+  integer(c_int64_t), parameter :: n = 5
 
   ! Problem data — passed to the callback as userdata
   real(c_double), target :: diag(n), off(n-1)
@@ -73,7 +73,7 @@ program basic_cg
   ! -------------------------------------------------------------------------
   ! Retrieve solution
   ! -------------------------------------------------------------------------
-  ret = krylov_get_x(ws, c_loc(x), int(n, c_int))
+  ret = krylov_get_x(ws, c_loc(x), n)
   if (ret /= 0) then
     write(*,*) "krylov_get_x failed:", ret
     ret = krylov_workspace_free(ws)
@@ -101,9 +101,10 @@ contains
   ! -------------------------------------------------------------------------
   ! Matvec callback:  y = A*x   (A = tridiag(-1, 2, -1))
   ! -------------------------------------------------------------------------
-  subroutine matvec_A(x_ptr, y_ptr, userdata) bind(c)
+  function matvec_A(x_ptr, y_ptr, userdata) bind(c) result(ret)
     use iso_c_binding
     type(c_ptr), value :: x_ptr, y_ptr, userdata
+    integer(c_int)          :: ret
 
     real(c_double), pointer :: xv(:), yv(:), dg(:)
     integer :: i
@@ -117,6 +118,7 @@ contains
       if (i > 1) yv(i) = yv(i) - xv(i-1)
       if (i < n) yv(i) = yv(i) - xv(i+1)
     end do
-  end subroutine matvec_A
+    ret = 0
+  end function matvec_A
 
 end program basic_cg

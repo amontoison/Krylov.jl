@@ -1,6 +1,6 @@
 # [Fortran interface](@id fortran-interface)
 
-A Fortran program uses `iso_c_binding`, includes `krylov.f90` after `implicit none`, and links against `libkrylov`. [Building libkrylov](@ref building-libkrylov) gives the compilation commands.
+A Fortran program uses `iso_c_binding`, includes `krylov.f90` after `implicit none` or uses the module `krylov`, and links against `libkrylov`. [Building libkrylov](@ref building-libkrylov) gives the compilation commands.
 This page contains complete Fortran programs, and the [reference](@ref reference-interfaces) describes the API that they use.
 
 ## Example
@@ -13,11 +13,11 @@ program basic_cg
   implicit none
   include 'krylov.f90'
 
-  integer, parameter    :: n = 5
-  real(c_double), target :: diag(n), off(n-1), b(n), x(n)
+  integer(c_int64_t), parameter :: n = 5
+  real(c_double), target      :: diag(n), off(n-1), b(n), x(n)
   type(KrylovOptions), target :: opts
-  type(c_ptr)           :: ws
-  integer(c_int)        :: ret
+  type(c_ptr)                 :: ws
+  integer(c_int)              :: ret
 
   diag = 2.0_c_double ; off = -1.0_c_double
   b = 0.0_c_double ; b(1) = 1.0_c_double ; b(n) = 1.0_c_double
@@ -29,7 +29,7 @@ program basic_cg
   opts%atol = 1d-10 ; opts%rtol = 1d-10
   ret = krylov_solve(ws, c_funloc(matvec_A), c_null_funptr, c_null_funptr, &
                      c_null_funptr, c_loc(b), c_null_ptr, c_loc(diag), c_loc(opts))
-  ret = krylov_get_x(ws, c_loc(x), int(n, c_int))
+  ret = krylov_get_x(ws, c_loc(x), n)
 
   write(*,*) "Solved:", krylov_is_solved(ws) == 1, "  niter:", krylov_niter(ws)
   write(*,'(5F6.2)') x
@@ -37,8 +37,9 @@ program basic_cg
   ret = krylov_workspace_free(ws)
 
 contains
-  subroutine matvec_A(x_ptr, y_ptr, userdata) bind(c)
+  function matvec_A(x_ptr, y_ptr, userdata) bind(c) result(ret)
     type(c_ptr), value :: x_ptr, y_ptr, userdata
+    integer(c_int) :: ret
     real(c_double), pointer :: xv(:), yv(:), dg(:)
     integer :: i
     call c_f_pointer(x_ptr, xv, [n]) ; call c_f_pointer(y_ptr, yv, [n])
@@ -48,7 +49,8 @@ contains
       if (i > 1) yv(i) = yv(i) - xv(i-1)
       if (i < n) yv(i) = yv(i) - xv(i+1)
     end do
-  end subroutine
+    ret = 0
+  end function
 end program
 ```
 
@@ -62,8 +64,8 @@ program block_gmres
   implicit none
   include 'krylov.f90'
 
-  integer, parameter :: n = 16    ! operator dimension
-  integer, parameter :: p = 3     ! number of right-hand sides (block width)
+  integer(c_int64_t), parameter :: n = 16  ! operator dimension
+  integer(c_int64_t), parameter :: p = 3   ! number of right-hand sides (block width)
 
   real(c_double), target :: Xtrue(n,p), B(n,p), X(n,p)
   type(KrylovOptions), target :: opts
@@ -85,8 +87,9 @@ program block_gmres
       end if
     end do
   end do
-  call apply_A(Xtrue, B, p)
+  call apply_A(Xtrue, B, int(p))
 
+  ! Create a block workspace, solve, retrieve the n x p solution block.
   ret = krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, n, n, p,        &
                                       KRYLOV_FLOAT64, KRYLOV_CPU,          &
                                       c_null_ptr, ws)
@@ -95,7 +98,7 @@ program block_gmres
   opts%atol = 1.0d-10 ; opts%rtol = 1.0d-10
   ret = krylov_block_solve(ws, c_funloc(cb_block_A), c_null_funptr,       &
                            c_null_funptr, c_loc(B), c_null_ptr, c_loc(opts))
-  ret = krylov_block_get_X(ws, c_loc(X), int(n, c_int), int(p, c_int))
+  ret = krylov_block_get_X(ws, c_loc(X), n, p)
 
   write(*,'(A,L1,A,I0,A,ES8.1)')                                          &
     "Block solved: ", (krylov_block_is_solved(ws) == 1),                  &
@@ -122,14 +125,16 @@ contains
   end subroutine apply_A
 
   ! Block matvec callback: Y = A*X for a block of p columns.
-  subroutine cb_block_A(x_ptr, y_ptr, pblk, userdata) bind(c)
+  function cb_block_A(x_ptr, y_ptr, pblk, userdata) bind(c) result(ret)
     type(c_ptr),    value :: x_ptr, y_ptr, userdata
-    integer(c_int), value :: pblk
+    integer(c_int)          :: ret
+    integer(c_int64_t), value :: pblk
     real(c_double), pointer :: xx(:,:), yy(:,:)
-    call c_f_pointer(x_ptr, xx, [n, int(pblk)])
-    call c_f_pointer(y_ptr, yy, [n, int(pblk)])
+    call c_f_pointer(x_ptr, xx, [n, pblk])
+    call c_f_pointer(y_ptr, yy, [n, pblk])
     call apply_A(xx, yy, int(pblk))
-  end subroutine cb_block_A
+    ret = 0
+  end function cb_block_A
 
 end program block_gmres
 ```
@@ -137,9 +142,17 @@ end program block_gmres
 ## Fortran specifics
 
 - `include 'krylov.f90'` must come after `implicit none`. The file declares the constants, the derived types `KrylovOptions` and `KrylovWorkspaceOptions` (both `bind(c)`), the abstract interfaces `krylov_matvec` and `krylov_block_matvec` of the callbacks, and the interfaces of all the functions. The compiler looks for it in the directory of the source file, then in the directories given with `-I`.
+- The module `krylov` of `krylov_module.f90` contains the same declarations. Compile this file once with your project, then replace the `include` line with `use krylov`. The module file (`krylov.mod`) depends on the compiler, which is why the bundle ships the source and not a compiled module:
+
+  ```shell
+  gfortran -c -I <bundle>/include <bundle>/include/krylov_module.f90
+  gfortran -o basic_cg basic_cg.f90 krylov_module.o <bundle>/lib/libkrylov.so
+  ```
+- Sizes are `integer(c_int64_t)`. Declare the dimensions with this kind, as in the examples, or convert them with `int(n, c_int64_t)`.
 - Every variable passed with `c_loc` needs the `target` attribute, including the option structs (`type(KrylovOptions), target :: opts`).
 - Arrays and structs are passed with `c_loc(array)` and `c_loc(opts)`. Pass `c_null_ptr` for an absent `b`, `c`, `opts` or `wopts`.
-- Callbacks are passed with `c_funloc(my_sub)`. They must be `bind(c)` subroutines with three `type(c_ptr), value` arguments. The block callbacks take a fourth argument `integer(c_int), value :: p`. Pass `c_null_funptr` for an unused callback. Inside a callback, `c_f_pointer` turns the pointers into Fortran arrays.
+- Callbacks are passed with `c_funloc(my_function)`. They must be `bind(c)` functions with three `type(c_ptr), value` arguments, which return an `integer(c_int)`: `0` on success, any other value to stop the solve. The block callbacks take a third argument `integer(c_int64_t), value :: p`, before `userdata`. Pass `c_null_funptr` for an unused callback. Inside a callback, `c_f_pointer` turns the pointers into Fortran arrays.
+- `krylov_last_error` and `krylov_status` write into a `character(kind=c_char, len=...)` buffer, passed with its length. The text ends with `c_null_char`, and the function returns its length `l`, so the text is `buf(1:l)` when it fits in the buffer.
 - The blocks of right-hand sides and solutions are two-dimensional Fortran arrays, passed with `c_loc`.
 
 ## More examples
@@ -147,4 +160,4 @@ end program block_gmres
 The CI also compiles and runs the following programs of the repository.
 
 - [`test/Fortran/test_all_solvers.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_all_solvers.f90) runs every solver.
-- [`test/Fortran/test_block.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_block.f90) tests `block_gmres` and `block_minres`.
+- [`test/Fortran/test_block.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/test/Fortran/test_block.f90) tests `block_gmres` and `block_minres`, with the module `krylov`.

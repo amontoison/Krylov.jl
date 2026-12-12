@@ -24,7 +24,7 @@
 #define P 3     /* number of right-hand sides (block width) */
 
 /* Block matvec:  Y = A * X  for a block of p columns (column-major). */
-static void block_A(const void *Xv, void *Yv, int p, void *userdata)
+static int block_A(const void *Xv, void *Yv, int64_t p, void *userdata)
 {
   const double *X = (const double *)Xv;
   double       *Y = (double *)Yv;
@@ -38,6 +38,7 @@ static void block_A(const void *Xv, void *Yv, int p, void *userdata)
       if (i < n - 1) y[i] -= x[i+1];
     }
   }
+  return 0;
 }
 
 int main(void)
@@ -54,7 +55,7 @@ int main(void)
   block_A(Xtrue, B, p, &n);
 
   /* Create a block workspace, solve, retrieve the n x p solution block. */
-  void *ws = NULL;
+  KrylovBlockWorkspace *ws = NULL;
   krylov_block_workspace_create(KRYLOV_BLOCK_GMRES, n, n, p,
                                 KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
 

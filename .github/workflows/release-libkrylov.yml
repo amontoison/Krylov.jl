@@ -192,15 +192,15 @@ jobs:
         run: bash interfaces/scripts/prune_bundle.sh interfaces/build
 
       # -----------------------------------------------------------------------
-      # Generate krylov.h and krylov.f90
+      # Generate krylov.h, krylov.f90 and krylov_module.f90
       # -----------------------------------------------------------------------
-      - name: Generate krylov.h and krylov.f90
+      - name: Generate krylov.h, krylov.f90 and krylov_module.f90
         shell: bash
         run: |
           julia --startup-file=no --project=. \
             interfaces/scripts/generate_header.jl
 
-      # Headers (include/), pkg-config (lib/pkgconfig/krylov.pc) and CMake
+      # Headers (include/), licenses (licenses/), pkg-config (lib/pkgconfig/krylov.pc) and CMake
       # (lib/cmake/Krylov/) files, all relocatable.
       - name: Install headers and package files into bundle
         shell: bash
@@ -341,8 +341,6 @@ jobs:
 
       - name: Run C, Fortran, pkg-config and CMake tests against the archive
         shell: bash
-        env:
-          KRYLOV_TESTS_STRICT: 1
         run: bash interfaces/scripts/run_bundle_tests.sh release-bundle "${{ matrix.lib }}"
 
   # ===========================================================================

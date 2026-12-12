@@ -2,7 +2,8 @@
 # Install the headers and the pkg-config / CMake package files into a libkrylov
 # bundle produced by juliac.
 #
-#   <bundle>/include/krylov.h, krylov.f90
+#   <bundle>/include/krylov.h, krylov.f90, krylov_module.f90
+#   <bundle>/licenses/              licenses of Krylov.jl and of the bundled libraries
 #   <bundle>/lib/pkgconfig/krylov.pc
 #   <bundle>/lib/cmake/Krylov/KrylovConfig.cmake, KrylovConfigVersion.cmake
 #
@@ -44,8 +45,14 @@ fill() {  # fill <template> <output>
 }
 
 mkdir -p "$BUNDLE/include"
-cp "$REPO/interfaces/include/krylov.h" "$REPO/interfaces/include/krylov.f90" "$BUNDLE/include/"
-echo "installed $BUNDLE/include/krylov.h, krylov.f90"
+cp "$REPO/interfaces/include/krylov.h" "$REPO/interfaces/include/krylov.f90" \
+   "$REPO/interfaces/include/krylov_module.f90" "$BUNDLE/include/"
+echo "installed $BUNDLE/include/krylov.h, krylov.f90, krylov_module.f90"
+
+mkdir -p "$BUNDLE/licenses"
+cp "$TEMPLATES/licenses/"* "$BUNDLE/licenses/"
+cp "$REPO/LICENSE.md" "$BUNDLE/licenses/LICENSE.md"
+echo "installed $BUNDLE/licenses"
 
 fill "$TEMPLATES/krylov.pc.in"                "$BUNDLE/lib/pkgconfig/krylov.pc"
 fill "$TEMPLATES/KrylovConfig.cmake.in"        "$BUNDLE/lib/cmake/Krylov/KrylovConfig.cmake"

@@ -43,7 +43,7 @@ typedef struct {
 } Tri;
 
 /* y = A * x */
-static void matvec_A(const void *xv, void *yv, void *userdata)
+static int matvec_A(const void *xv, void *yv, void *userdata)
 {
   const double *x = (const double *)xv;
   double       *y = (double *)yv;
@@ -53,16 +53,18 @@ static void matvec_A(const void *xv, void *yv, void *userdata)
     if (i > 0)        y[i] += A->off * x[i-1];
     if (i < A->n - 1) y[i] += A->off * x[i+1];
   }
+  return 0;
 }
 
 /* y = M^-1 * x  with the Jacobi preconditioner M = diag(A): y_i = x_i / d_i */
-static void precond_M(const void *xv, void *yv, void *userdata)
+static int precond_M(const void *xv, void *yv, void *userdata)
 {
   const double *x = (const double *)xv;
   double       *y = (double *)yv;
   const Tri    *A = (const Tri *)userdata;
   for (int i = 0; i < A->n; i++)
     y[i] = x[i] / A->diag[i];
+  return 0;
 }
 
 int main(void)
@@ -75,7 +77,7 @@ int main(void)
   for (int i = 0; i < N; i++) x_true[i] = 1.0;
   matvec_A(x_true, b, &A);
 
-  void *ws = NULL;
+  KrylovWorkspace *ws = NULL;
   if (krylov_workspace_create(KRYLOV_CAR, N, N, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws) != 0)
     return 1;
 

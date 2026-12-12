@@ -1,7 +1,7 @@
 # [Building libkrylov](@id building-libkrylov)
 
 Every [release](https://github.com/JuliaSmoothOptimizers/Krylov.jl/releases) since `v0.10.7` provides pre-built bundles for Linux (x86-64, aarch64), macOS (arm64, x86-64) and Windows (x86-64).
-A bundle contains `libkrylov`, the Julia runtime it needs and the headers. No Julia installation is required to use it.
+A bundle contains `libkrylov`, the Julia runtime it needs, the headers and the licenses. No Julia installation is required to use it.
 The bundles released after `v0.10.12` also contain pkg-config and CMake files, and come with a `SHA256SUMS` file.
 
 This page explains how to compile a program against a bundle, and then how to build a bundle from source.
@@ -20,7 +20,9 @@ On Linux and macOS, the bundle looks like this:
 libkrylov/
 ├── include/
 │   ├── krylov.h
-│   └── krylov.f90
+│   ├── krylov.f90
+│   └── krylov_module.f90   source of the Fortran module krylov
+├── licenses/               licenses of Krylov.jl and of the bundled libraries
 └── lib/
     ├── libkrylov.so        (libkrylov.dylib on macOS)
     ├── libjulia.so*        (libjulia*.dylib on macOS)
@@ -30,6 +32,14 @@ libkrylov/
 ```
 
 On Windows, the archive is a `.zip`. `libkrylov.dll`, its import library `libkrylov.dll.a` and all the DLLs of the Julia runtime are in `bin/`, and `lib/` only holds `pkgconfig/` and `cmake/`.
+
+Krylov.jl is distributed under the MPL-2.0 license. The bundled libraries have their own licenses, listed in `licenses/README.md`. Some of them, such as GMP and MPFR, are under the LGPL, so keep the `licenses/` directory when you redistribute the bundle.
+
+On macOS, a browser marks the downloaded archive as quarantined, and macOS then refuses to load the unsigned libraries. Remove the mark after extraction:
+
+```bash
+xattr -dr com.apple.quarantine libkrylov
+```
 
 To check the downloaded archives against the `SHA256SUMS` file of the release:
 
@@ -84,7 +94,7 @@ gfortran -O2 -o basic_cg basic_cg.f90 -I "$KRYLOV/include" \
 `libkrylov` finds `libjulia` and the libraries of `lib/julia/` by itself, so the rpath only needs to point to `lib/`.
 Without `-Wl,-rpath`, add `$KRYLOV/lib` to `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS) before running the program.
 
-In Fortran, `include 'krylov.f90'` is searched in the directory of the source file and then in the directories given with `-I`.
+In Fortran, `include 'krylov.f90'` is searched in the directory of the source file and then in the directories given with `-I`. To use the module `krylov` instead, compile `$KRYLOV/include/krylov_module.f90` with your project (see [Fortran specifics](@ref fortran-interface)).
 
 ### Windows
 
@@ -103,7 +113,8 @@ pkg-config gives the same flags.
 
 - Julia 1.13, the version used by the CI and the releases.
 - [JuliaC.jl](https://github.com/JuliaLang/JuliaC.jl), which provides the `juliac` compiler. The version used to build the releases is given in the file `interfaces/JULIAC_VERSION` of the repository.
-- A C compiler, and `bash` to run the scripts. The tests also need `gfortran`, and optionally `pkg-config` and CMake.
+- A C compiler, and `bash` to run the scripts. The tests also need `gfortran`, `pkg-config` and CMake.
+- About 8 GB of memory for `juliac`.
 
 ### Commands
 
@@ -123,7 +134,7 @@ juliac \
     --output-lib interfaces/build/lib/libkrylov.so \
     interfaces/src/LibKrylov.jl
 
-# Regenerate krylov.h and krylov.f90, then add them, krylov.pc and the CMake package
+# Regenerate the headers, then add them, the licenses, krylov.pc and the CMake package
 julia --project=. interfaces/scripts/generate_header.jl
 bash interfaces/scripts/install_package_files.sh interfaces/build
 ```
@@ -146,6 +157,6 @@ bash interfaces/scripts/run_bundle_tests.sh interfaces/build lib/libkrylov.so
 bash interfaces/scripts/check_versions.sh bundle interfaces/build lib/libkrylov.so
 ```
 
-The first script compiles and runs the C and Fortran examples and tests, and checks that the bundle works with pkg-config and CMake.
-The pkg-config and CMake tests are skipped when the tool is not installed, unless `KRYLOV_TESTS_STRICT=1` is set, as in the CI.
+The first script compiles and runs the C and Fortran examples and tests, checks the licenses, and checks that the bundle works with pkg-config and CMake.
+A missing tool (`gcc`, `gfortran`, `pkg-config` or CMake) makes the tests fail.
 The second checks that the headers, `krylov.pc`, the CMake package and the library itself all report the version of `Project.toml`.

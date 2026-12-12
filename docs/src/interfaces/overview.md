@@ -12,11 +12,11 @@ Pre-built bundles for Linux (x86-64, aarch64), macOS (arm64, x86-64) and Windows
 
 `libkrylov` is Krylov.jl compiled ahead of time into a shared library, which ships with the Julia runtime it needs.
 For the caller, it behaves like any C library. There is no Julia process to start and no Julia code to distribute.
-A program only needs the bundle, which contains the library and the headers (`krylov.h` for C and `krylov.f90` for Fortran).
+A program only needs the bundle, which contains the library and the headers (`krylov.h` for C, and `krylov.f90` or `krylov_module.f90` for Fortran).
 
 ### Workspaces
 
-`krylov_workspace_create` allocates a workspace for one solver and one precision, and returns it as an opaque `void *` handle.
+`krylov_workspace_create` allocates a workspace for one solver and one precision, and returns it as an opaque `KrylovWorkspace *` handle.
 The workspace holds all the vectors that the solver needs, and the code that runs the solve is compiled for this precision.
 Do not dereference the handle. Pass it to the other functions of the library, and release it with `krylov_workspace_free`.
 Until then, the library keeps the workspace alive and protects it from the Julia garbage collector.
@@ -24,7 +24,7 @@ Until then, the library keeps the workspace alive and protects it from the Julia
 ### Callbacks
 
 A Krylov method only accesses the operator through products such as `A * x`, `Aᴴ * x` or `M⁻¹ * x`.
-The library therefore never receives a matrix. Instead, you provide C functions that compute these products.
+The library therefore never receives a matrix. Instead, you provide C functions that compute these products and return `0`.
 The operator can be a dense or sparse matrix, a stencil, or any matrix-free operator.
 
 ### Usage
@@ -46,7 +46,7 @@ The [Fortran interface](@ref fortran-interface) page shows the same program in F
 #include "krylov.h"
 
 /* y = A*x for A = tridiag(-1, 2, -1); userdata carries the dimension n */
-static void matvec_A(const void *xv, void *yv, void *userdata)
+static int matvec_A(const void *xv, void *yv, void *userdata)
 {
   const double *x = (const double *)xv;
   double       *y = (double *)yv;
@@ -56,13 +56,14 @@ static void matvec_A(const void *xv, void *yv, void *userdata)
     if (i > 0)     y[i] -= x[i-1];
     if (i < n - 1) y[i] -= x[i+1];
   }
+  return 0;
 }
 
 int main(void)
 {
   int n = 5;
   double b[5] = {1, 0, 0, 0, 1}, x[5];
-  void *ws = NULL;
+  KrylovWorkspace *ws = NULL;
 
   if (krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws) != 0)
     return 1;

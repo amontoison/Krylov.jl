@@ -9,6 +9,7 @@
  *   - warm starting
  *   - workspace reuse across several solves
  *   - error codes (unknown solver, get_y on a 1-solution solver, double free)
+ *   - error messages, solve status and callbacks that report an error
  *   - a non-double precision (Float32)
  *
  * Compile (after building libkrylov with juliac — see docs/src/interfaces/building.md):
@@ -48,7 +49,7 @@ static int n_pass = 0, n_fail = 0;
 typedef struct { int n; double diag; double off; } Tri;
 
 /* y = A * x  (double) */
-static void matvec_A(const void *xv, void *yv, void *ud)
+static int matvec_A(const void *xv, void *yv, void *ud)
 {
     const double *x = (const double *)xv;
     double       *y = (double *)yv;
@@ -58,10 +59,11 @@ static void matvec_A(const void *xv, void *yv, void *ud)
         if (i > 0)        y[i] += A->off * x[i-1];
         if (i < A->n - 1) y[i] += A->off * x[i+1];
     }
+    return 0;
 }
 
 /* y = A * x  (float / Float32) */
-static void matvec_A_f32(const void *xv, void *yv, void *ud)
+static int matvec_A_f32(const void *xv, void *yv, void *ud)
 {
     const float *x = (const float *)xv;
     float       *y = (float *)yv;
@@ -71,15 +73,17 @@ static void matvec_A_f32(const void *xv, void *yv, void *ud)
         if (i > 0)        y[i] += (float)A->off * x[i-1];
         if (i < A->n - 1) y[i] += (float)A->off * x[i+1];
     }
+    return 0;
 }
 
 /* y = M^{-1} * x  with M = diag(A) = 2*I  (Jacobi preconditioner) */
-static void precond_M(const void *xv, void *yv, void *ud)
+static int precond_M(const void *xv, void *yv, void *ud)
 {
     const double *x = (const double *)xv;
     double       *y = (double *)yv;
     const Tri    *A = (const Tri *)ud;
     for (int i = 0; i < A->n; i++) y[i] = x[i] / A->diag;
+    return 0;
 }
 
 static double rel_err_ones(const double *x, int n)
@@ -131,7 +135,7 @@ static void test_version(void)
 static void test_unknown_solver(void)
 {
     printf("unknown solver ...\n");
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     int ret = krylov_workspace_create((KrylovSolverType)999, 4, 4,
                                       KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     CHECK(ret == -2, "unknown (solver,dtype) returns -2");
@@ -146,7 +150,7 @@ static void test_null_options(void)
     double b[16], x[16];
     rhs_from_ones(&A, b);
 
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     int ret = krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, NULL);
     CHECK(ret == 0,            "solve with NULL opts succeeds");
@@ -164,7 +168,7 @@ static void test_get_y_single_solution(void)
     double b[8], y[8];
     rhs_from_ones(&A, b);
 
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, NULL);
     int ret = krylov_get_y(ws, y, n);
@@ -175,7 +179,7 @@ static void test_get_y_single_solution(void)
 static void test_double_free(void)
 {
     printf("double free ...\n");
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, 4, 4, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     CHECK(krylov_workspace_free(ws) == 0, "first free returns 0");
     CHECK(krylov_workspace_free(ws) == 1, "second free returns 1 (not found)");
@@ -189,7 +193,7 @@ static void test_preconditioner(void)
     double b[32], x[32];
     rhs_from_ones(&A, b);
 
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     KrylovOptions o = krylov_default_options();
     o.atol = 1e-10; o.rtol = 1e-10;
@@ -213,7 +217,7 @@ static void test_right_preconditioner(void)
     o.atol = 1e-10; o.rtol = 1e-10;
 
     /* Right preconditioner only: GMRES accepts matvec_N. */
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_GMRES, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     int ret = krylov_solve(ws, matvec_A, NULL, NULL, precond_M, b, NULL, &A, &o);
     CHECK(ret == 0,             "right-preconditioned solve succeeds");
@@ -241,7 +245,7 @@ static void test_reuse_workspace(void)
     rhs_from_ones(&A, b1);            /* x_true = ones */
     for (int i = 0; i < n; i++) b2[i] = 2.0 * b1[i]; /* x_true = 2*ones */
 
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
 
     krylov_solve(ws, matvec_A, NULL, NULL, NULL, b1, NULL, &A, NULL);
@@ -265,7 +269,7 @@ static void test_warm_start(void)
     rhs_from_ones(&A, b);
 
     /* Cold solve from zero. */
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, NULL);
     int niter_cold = krylov_niter(ws);
@@ -299,7 +303,7 @@ static void test_workspace_memory(void)
        A small value must still drive the solve to the correct solution. */
     KrylovWorkspaceOptions wsmall = krylov_default_workspace_options();
     wsmall.memory = 4;
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_DQGMRES, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, &wsmall, &ws);
     krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, &o);
     krylov_get_x(ws, x, n);
@@ -333,7 +337,7 @@ static void test_workspace_window(void)
     /* window = 1 must not break the residual-estimation machinery. */
     KrylovWorkspaceOptions w = krylov_default_workspace_options();
     w.window = 1;
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_MINRES, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, &w, &ws);
     krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, &o);
     krylov_get_x(ws, x, n);
@@ -358,7 +362,7 @@ static void test_extra_options(void)
     rhs_from_ones(&Add, bdd);
     KrylovWorkspaceOptions w = krylov_default_workspace_options();
     w.memory = 5;
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_GMRES, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, &w, &ws);
     KrylovOptions o = krylov_default_options();
     o.atol = 1e-10; o.rtol = 1e-10; o.itmax = 500;
@@ -401,6 +405,59 @@ static void test_extra_options(void)
     krylov_workspace_free(ws);
 }
 
+/* Callback that fails on its fourth call: the solve must stop and return -3. */
+static int n_calls = 0;
+static int matvec_fail(const void *xv, void *yv, void *ud)
+{
+    if (++n_calls > 3) return 42;
+    return matvec_A(xv, yv, ud);
+}
+
+static void test_errors_and_status(void)
+{
+    printf("error messages and status ...\n");
+    const int n = 16;
+    Tri A = { n, 2.0, -1.0 };
+    double b[16], x[17];
+    char msg[256];
+    rhs_from_ones(&A, b);
+
+    KrylovWorkspace *ws = NULL;
+    krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
+    CHECK(krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, NULL) == 0, "solve succeeds");
+    int64_t len = krylov_status(ws, msg, sizeof msg);
+    CHECK(len > 0 && (size_t)len == strlen(msg), "status length");
+    CHECK(strcmp(msg, "solution good enough given atol and rtol") == 0, "status of a converged solve");
+    CHECK(krylov_status(ws, NULL, 0) == len, "status length with len = 0");
+    char small[5];
+    krylov_status(ws, small, sizeof small);
+    CHECK(strcmp(small, "solu") == 0, "status truncated to the buffer");
+
+    n_calls = 0;
+    CHECK(krylov_solve(ws, matvec_fail, NULL, NULL, NULL, b, NULL, &A, NULL) == -3,
+          "a failing callback stops the solve with -3");
+    krylov_last_error(msg, sizeof msg);
+    CHECK(strcmp(msg, "krylov_solve: a callback returned 42") == 0, "message of a callback error");
+
+    CHECK(krylov_get_x(ws, x, n + 1) == -1, "get_x with a wrong length returns -1");
+    krylov_last_error(msg, sizeof msg);
+    CHECK(strcmp(msg, "krylov_get_x: the length of x must be the number of columns n") == 0,
+          "message of a wrong length");
+    krylov_workspace_free(ws);
+
+    CHECK(krylov_niter(ws) == -1, "freed handle is rejected");
+    krylov_last_error(msg, sizeof msg);
+    CHECK(strcmp(msg, "krylov_niter: invalid workspace handle") == 0, "message of an invalid handle");
+    CHECK(krylov_status(ws, msg, sizeof msg) == -1, "status of a freed handle returns -1");
+
+    ws = NULL;
+    CHECK(krylov_workspace_create(KRYLOV_CG, -1, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws) == -1,
+          "negative size returns -1");
+    krylov_last_error(msg, sizeof msg);
+    CHECK(strcmp(msg, "krylov_workspace_create: the dimensions must be positive") == 0,
+          "message of a negative size");
+}
+
 static void test_float32(void)
 {
     printf("Float32 precision ...\n");
@@ -410,7 +467,7 @@ static void test_float32(void)
     for (int i = 0; i < n; i++) ones[i] = 1.0f;
     matvec_A_f32(ones, b, &A);
 
-    void *ws = NULL;
+    KrylovWorkspace *ws = NULL;
     int ret = krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT32, KRYLOV_CPU, NULL, &ws);
     CHECK(ret == 0, "Float32 workspace created");
     ret = krylov_solve(ws, matvec_A_f32, NULL, NULL, NULL, b, NULL, &A, NULL);
@@ -438,6 +495,7 @@ int main(void)
     test_workspace_window();
     test_extra_options();
     test_float32();
+    test_errors_and_status();
 
     printf("\n%d checks passed, %d failed\n", n_pass, n_fail);
     return n_fail > 0 ? 1 : 0;
