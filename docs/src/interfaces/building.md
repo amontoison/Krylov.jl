@@ -8,8 +8,13 @@ This page explains how to compile a program against a bundle, and then how to bu
 
 ## Contents of a bundle
 
-The archive can be extracted anywhere, and the bundle can be moved afterwards.
-On Linux and macOS it looks like this:
+The archive has no top-level directory, so extract it into a new directory. The bundle can be moved afterwards.
+
+```bash
+mkdir libkrylov && tar -xzf libkrylov-linux-x86_64.tar.gz -C libkrylov
+```
+
+On Linux and macOS, the bundle looks like this:
 
 ```
 libkrylov/
@@ -18,12 +23,13 @@ libkrylov/
 │   └── krylov.f90
 └── lib/
     ├── libkrylov.so        (libkrylov.dylib on macOS)
-    ├── julia/              Julia runtime and its dependencies
+    ├── libjulia.so*        (libjulia*.dylib on macOS)
+    ├── julia/              the other libraries of the Julia runtime
     ├── pkgconfig/krylov.pc
     └── cmake/Krylov/       CMake package
 ```
 
-On Windows, `libkrylov.dll`, its import library `libkrylov.dll.a` and the runtime DLLs are in `bin/` instead of `lib/`, and `lib/` only holds `pkgconfig/` and `cmake/`.
+On Windows, the archive is a `.zip`. `libkrylov.dll`, its import library `libkrylov.dll.a` and all the DLLs of the Julia runtime are in `bin/`, and `lib/` only holds `pkgconfig/` and `cmake/`.
 
 To check the downloaded archives against the `SHA256SUMS` file of the release:
 
@@ -74,7 +80,7 @@ gfortran -O2 -o basic_cg basic_cg.f90 -I "$KRYLOV/include" \
     -L "$KRYLOV/lib" -lkrylov -Wl,-rpath,"$KRYLOV/lib"
 ```
 
-`libkrylov` finds the Julia runtime in `lib/julia/` by itself, so the rpath only needs to point to `lib/`.
+`libkrylov` finds `libjulia` and the libraries of `lib/julia/` by itself, so the rpath only needs to point to `lib/`.
 Without `-Wl,-rpath`, add `$KRYLOV/lib` to `LD_LIBRARY_PATH` (Linux) or `DYLD_LIBRARY_PATH` (macOS) before running the program.
 
 In Fortran, `include 'krylov.f90'` is searched in the directory of the source file and then in the directories given with `-I`.
