@@ -69,6 +69,7 @@ The target `Krylov::krylov` provides the include directory and the library, for 
 The package also defines `Krylov_VERSION`, `Krylov_INCLUDE_DIR`, `Krylov_LIBRARY` and `Krylov_RUNTIME_DIR`.
 
 As long as Krylov.jl is in version `0.x`, a minor release may change the API, so `find_package(Krylov 0.10)` only accepts a `0.10.y` bundle.
+A version range, such as `find_package(Krylov 0.10...0.12)`, accepts any version in the range.
 
 ### By hand
 
@@ -100,7 +101,7 @@ pkg-config gives the same flags.
 
 ### Requirements
 
-- Julia 1.13 or later.
+- Julia 1.13, the version used by the CI and the releases.
 - [JuliaC.jl](https://github.com/JuliaLang/JuliaC.jl), which provides the `juliac` compiler. The version used to build the releases is given in the file `interfaces/JULIAC_VERSION` of the repository.
 - A C compiler, and `bash` to run the scripts. The tests also need `gfortran`, and optionally `pkg-config` and CMake.
 
@@ -109,7 +110,7 @@ pkg-config gives the same flags.
 Run the following commands from the root of the Krylov.jl repository.
 
 ```bash
-# Install the pinned version of JuliaC.jl; juliac goes in ~/.julia/bin
+# Install the pinned version of JuliaC.jl (juliac goes in ~/.julia/bin)
 julia -e 'import Pkg; Pkg.Apps.add(url="https://github.com/JuliaLang/JuliaC.jl", rev=readchomp("interfaces/JULIAC_VERSION"))'
 export PATH="$HOME/.julia/bin:$PATH"
 
@@ -146,4 +147,5 @@ bash interfaces/scripts/check_versions.sh bundle interfaces/build lib/libkrylov.
 ```
 
 The first script compiles and runs the C and Fortran examples and tests, and checks that the bundle works with pkg-config and CMake.
+The pkg-config and CMake tests are skipped when the tool is not installed, unless `KRYLOV_TESTS_STRICT=1` is set, as in the CI.
 The second checks that the headers, `krylov.pc`, the CMake package and the library itself all report the version of `Project.toml`.

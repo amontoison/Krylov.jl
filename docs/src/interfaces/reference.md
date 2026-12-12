@@ -5,7 +5,7 @@ This page documents the C and Fortran API of `libkrylov`. The [overview](@ref ov
 ## [API overview](@id ref-api-overview)
 
 ```c
-// Callback signature: computes y = A * x, y = Aᴴ * x, or y = M \ x
+// Callback signature: computes y = A * x, y = Aᴴ * x or y = M⁻¹ * x
 typedef void (*KrylovMatvec)(const void *x, void *y, void *userdata);
 
 // Library version (same values as the KRYLOV_VERSION_* macros)
@@ -16,7 +16,7 @@ KrylovWorkspaceOptions krylov_default_workspace_options(void);
 
 int krylov_workspace_create(KrylovSolverType solver,   // KRYLOV_CG, KRYLOV_GMRES, ...
                             int m, int n,
-                            KrylovDataType precision,  // KRYLOV_FLOAT64, ...
+                            KrylovDataType dtype,      // KRYLOV_FLOAT64, ...
                             KrylovDeviceType device,   // KRYLOV_CPU
                             const KrylovWorkspaceOptions *wopts, // NULL = defaults
                             void **ws);
@@ -30,7 +30,7 @@ int krylov_solve(void *ws,
                  KrylovMatvec matvec_M,   // left/centered preconditioner, NULL = none
                  KrylovMatvec matvec_N,   // right preconditioner,         NULL = none
                  const void *b,           // right-hand side
-                 const void *c,           // second RHS, NULL if not needed
+                 const void *c,           // second right-hand side, NULL if not needed
                  void *userdata,
                  const KrylovOptions *opts); // NULL = solver defaults
 
@@ -101,7 +101,7 @@ The solvers in the right column need `matvec_At`. Pass `NULL` for the others.
 |-----------------------------|---------------------|
 | CG, CR, CAR, MINRES, MINRES-QLP, MINARES, SYMMLQ, GMRES, FGMRES, FOM, DIOM, DQGMRES, BiCGSTAB, CGS | BiLQ, QMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR, TriCG, TriMR, LSLQ, LSQR, LSMR, CGLS, CRLS, CGNE, CRMR, CRAIG, CRAIGMR, LNLQ, GPMR\* |
 
-\* GPMR uses that slot for `B`, not `Aᴴ` (see the note above).
+\* GPMR uses that slot for `B`, not `Aᴴ` (see [the matvec callbacks](@ref ref-callbacks)).
 
 ### Second right-hand side
 
@@ -140,10 +140,10 @@ The fields of `KrylovOptions` are given to `krylov_solve`:
 - `timemax`, a time limit in seconds, used by every solver. The solve stops once it is exceeded. `NaN` means no limit.
 - `verbose`. `0` is silent, a positive value prints convergence information every `verbose` iterations.
 - `lambda`, a shift or a regularization parameter, `0.0` for none. For the least-squares and least-norm solvers (LSQR, LSMR, CGLS, CRLS, LNLQ, LSLQ, CRAIG, CRAIGMR) it is the Tikhonov parameter. For the symmetric solvers (MINRES, MINRES-QLP, SYMMLQ, MINARES) it shifts the system to `(A + lambda·I) x = b`.
-- `radius`, a trust-region constraint `‖x‖ ≤ radius` for CG, CR, CGLS, CRLS, LSQR and LSMR. `0.0` (default) means unconstrained. With `radius > 0`, the step stops on the trust-region boundary. Useful inside optimization solvers.
-- `linesearch`, set to `1` to detect nonpositive curvature and stop on it (CG, CR, MINRES, MINRES-QLP). Cannot be combined with `radius > 0`.
-- `restart`, set to `1` to restart GMRES, FGMRES, FOM (and `block_gmres`) every `memory` iterations, i.e. the restarted GMRES(k) variant, with `k = memory` from `KrylovWorkspaceOptions`.
-- `reorthogonalization`, set to `1` to reorthogonalize the Krylov basis (GMRES, FGMRES, FOM, DIOM, DQGMRES, GPMR, `block_gmres`), trading work for numerical robustness.
+- `radius`, a trust-region constraint `‖x‖ ≤ radius` for CG, CR, CGLS, CRLS, LSQR and LSMR. `0.0` (default) means unconstrained. With `radius > 0`, the step stops on the trust-region boundary, as needed in trust-region methods for optimization.
+- `linesearch`, set to `1` to detect nonpositive curvature and stop on it (CG, CR, MINRES, MINRES-QLP). It cannot be combined with `radius > 0`.
+- `restart`, set to `1` to restart GMRES, FGMRES, FOM and `block_gmres` every `memory` iterations. This is the restarted method GMRES(k), with `k` the `memory` field of `KrylovWorkspaceOptions`.
+- `reorthogonalization`, set to `1` to reorthogonalize the Krylov basis (GMRES, FGMRES, FOM, DIOM, DQGMRES, GPMR, `block_gmres`). Each iteration costs more, but the basis stays closer to orthogonal in floating-point arithmetic.
 - `tau`, `nu`, the diagonal scalings of the saddle-point system solved by TriCG and TriMR. `NaN` falls back to `1.0` and `-1.0` respectively.
 
 ```c
@@ -159,8 +159,8 @@ All functions return an `int`, except `krylov_elapsed_time`, which returns a `do
 
 | Function | Success | Other values |
 |----------|:-------:|--------------|
-| `krylov_workspace_create` | `0` | `-1` internal error, `-2` unknown `(solver, precision)` combination |
-| `krylov_solve` | `0` | `-1` internal error (for example a callback threw) |
+| `krylov_workspace_create` | `0` | `-1` internal error, `-2` invalid `solver` or `dtype` |
+| `krylov_solve` | `0` | `-1` error during the solve |
 | `krylov_get_x` | `0` | `-1` error (bad handle or size) |
 | `krylov_get_y` | `0` | `-1` error, `-2` solver has a single solution |
 | `krylov_warm_start` | `0` | `-1` error, `-2` solver does not support warm start |
@@ -210,10 +210,10 @@ These solvers follow the convention of Krylov.jl, with two preconditioners `M = 
 | CGLS, CRLS (normal equations) | one preconditioner, length `n` | not used |
 | CGNE, CRMR (normal equations) | not used | one preconditioner, length `n` |
 
-For LSQR/LSMR/LSLQ/CRAIG/CRAIGMR/LNLQ, `M` weights the residual norm and `N` the solution norm. The normal-equations methods (CGLS/CRLS, CGNE/CRMR) operate directly on `AᴴA` or `AAᴴ`. They take a single preconditioner on the `n`-space, through `matvec_M` for CGLS/CRLS and through `matvec_N` for CGNE/CRMR.
+For LSQR, LSMR, LSLQ, CRAIG, CRAIGMR and LNLQ, `M` weights the residual norm and `N` the solution norm. The normal-equations methods operate directly on `AᴴA` (CGLS, CRLS) or `AAᴴ` (CGNE, CRMR). They take a single preconditioner on the `n`-space, through `matvec_M` for CGLS and CRLS, and through `matvec_N` for CGNE and CRMR.
 
-!!! note "GPMR and the two-RHS solvers"
-    Preconditioning for GPMR (which has its own `C, D, E, F` operators) and for the two-RHS solvers (TriCG, TriMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR) is not exposed yet, and `matvec_M` and `matvec_N` are ignored for these solvers.
+!!! note "Solvers with two right-hand sides"
+    Preconditioning is not exposed yet for GPMR, which has its own `C, D, E, F` operators, and for the other solvers with two right-hand sides (TriCG, TriMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR). `matvec_M` and `matvec_N` are ignored for these solvers.
 
 See [Preconditioners](@ref preconditioners) for guidance on choosing one.
 
@@ -224,7 +224,7 @@ See [Preconditioners](@ref preconditioners) for guidance on choosing one.
 ```c
 typedef enum { KRYLOV_BLOCK_GMRES = 0, KRYLOV_BLOCK_MINRES = 1 } KrylovBlockSolverType;
 
-// Block matvec: computes Y = A*X (or Y = M\X) for a block of p columns.
+// Block matvec: computes Y = A * X or Y = M⁻¹ * X for a block of p columns.
 //   X : input  block (n*p, column-major)
 //   Y : output block (m*p, column-major)
 //   p : number of columns
@@ -234,8 +234,8 @@ int    krylov_block_workspace_create(KrylovBlockSolverType solver, int m, int n,
                                      KrylovDataType dtype, KrylovDeviceType device,
                                      const KrylovWorkspaceOptions *wopts, void **ws);
 int    krylov_block_solve(void *ws, KrylovBlockMatvec matvec_A,
-                          KrylovBlockMatvec matvec_M,  // left preconditioner,  NULL = none
-                          KrylovBlockMatvec matvec_N,  // right preconditioner, NULL = none
+                          KrylovBlockMatvec matvec_M,  // left (block_gmres) or centered (block_minres), NULL = none
+                          KrylovBlockMatvec matvec_N,  // right (block_gmres only), NULL = none
                           const void *B, void *userdata, const KrylovOptions *opts);
 int    krylov_block_get_X(void *ws, void *X, int n, int p);
 int    krylov_block_is_solved(void *ws);
@@ -251,7 +251,7 @@ The differences with the other solvers are:
 - The callback receives the number of columns `p` and applies `A` to all of them in one call.
 - `B` must have full column rank. The block methods orthonormalize the right-hand sides, so linearly dependent columns, such as a repeated right-hand side, cause a breakdown.
 - The workspace option `memory` only applies to `block_gmres`. The solve options (`atol`, `rtol`, `itmax`, `verbose`, ...) work as for the other solvers.
-- Both block solvers accept a left preconditioner `matvec_M`. Only `block_gmres` uses a right preconditioner `matvec_N`, and `block_minres` ignores it.
+- Both block solvers accept a preconditioner `matvec_M`, which is a left preconditioner for `block_gmres` and a centered one for `block_minres`. Only `block_gmres` uses a right preconditioner `matvec_N`, and `block_minres` ignores it.
 
 The [C interface](@ref c-interface) and [Fortran interface](@ref fortran-interface) pages contain complete programs with block solvers.
 See [Block Krylov methods](@ref block-krylov-methods) for the underlying algorithms.

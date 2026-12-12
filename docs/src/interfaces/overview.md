@@ -1,7 +1,7 @@
 # [C and Fortran interfaces](@id overview-interfaces)
 
 !!! warning "Prototype"
-    This interface is still in early development. Not all Krylov.jl features are exposed yet (for example shifts and GPU devices). The API may change in future releases.
+    This interface is still in early development. Not all Krylov.jl features are exposed yet, for example CG-Lanczos with several shifts or GPU devices. The API may change in future releases.
 
 Krylov.jl provides `libkrylov`, a shared library that exposes its solvers to C, Fortran, and any language that can call C functions.
 

@@ -5,7 +5,7 @@ This page contains complete Fortran programs, and the [reference](@ref reference
 
 ## Example
 
-The program of the [Quickstart](@ref quickstart-interfaces), in Fortran. It solves a 5×5 symmetric positive definite tridiagonal system with CG ([`examples/Fortran/basic_cg.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/basic_cg.f90)):
+The program [`examples/Fortran/basic_cg.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/basic_cg.f90) is the Fortran version of the [Quickstart](@ref quickstart-interfaces). It solves a 5×5 symmetric positive definite tridiagonal system with CG.
 
 ```fortran
 program basic_cg
@@ -54,8 +54,7 @@ end program
 
 ## Block example
 
-Solve `A X = B` for several right-hand sides at once with block GMRES. Blocks are ordinary two-dimensional Fortran arrays, and `B` must have full column rank (see [Block Krylov solvers](@ref block-krylov-methods)). Replace `KRYLOV_BLOCK_GMRES` with `KRYLOV_BLOCK_MINRES` to use block MINRES
-([`examples/Fortran/block_gmres.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/block_gmres.f90)):
+The program [`examples/Fortran/block_gmres.f90`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/Fortran/block_gmres.f90) solves `A X = B` for several right-hand sides at once with block GMRES. Blocks are ordinary two-dimensional Fortran arrays, and `B` must have full column rank (see [Block Krylov solvers](@ref ref-block)). Replace `KRYLOV_BLOCK_GMRES` with `KRYLOV_BLOCK_MINRES` to use block MINRES.
 
 ```fortran
 program block_gmres
@@ -137,7 +136,7 @@ end program block_gmres
 
 ## Fortran specifics
 
-- `include 'krylov.f90'` must come after `implicit none`. The file declares the constants, the derived types `KrylovOptions` and `KrylovWorkspaceOptions` (both `bind(c)`), and the interfaces of all the functions. The compiler looks for it in the directory of the source file, then in the directories given with `-I`.
+- `include 'krylov.f90'` must come after `implicit none`. The file declares the constants, the derived types `KrylovOptions` and `KrylovWorkspaceOptions` (both `bind(c)`), the abstract interfaces `krylov_matvec` and `krylov_block_matvec` of the callbacks, and the interfaces of all the functions. The compiler looks for it in the directory of the source file, then in the directories given with `-I`.
 - Every variable passed with `c_loc` needs the `target` attribute, including the option structs (`type(KrylovOptions), target :: opts`).
 - Arrays and structs are passed with `c_loc(array)` and `c_loc(opts)`. Pass `c_null_ptr` for an absent `b`, `c`, `opts` or `wopts`.
 - Callbacks are passed with `c_funloc(my_sub)`. They must be `bind(c)` subroutines with three `type(c_ptr), value` arguments. The block callbacks take a fourth argument `integer(c_int), value :: p`. Pass `c_null_funptr` for an unused callback. Inside a callback, `c_f_pointer` turns the pointers into Fortran arrays.

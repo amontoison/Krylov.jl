@@ -5,8 +5,7 @@ The [Quickstart](@ref quickstart-interfaces) shows a first program with CG. This
 
 ## Block example
 
-Solve `A X = B` for several right-hand sides at once with block GMRES. The block `B` has size `n×p`, is stored by columns, and must have full column rank (see [Block Krylov solvers](@ref block-krylov-methods)). Replace `KRYLOV_BLOCK_GMRES` with `KRYLOV_BLOCK_MINRES` to use block MINRES
-([`examples/C/block_gmres.c`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/C/block_gmres.c)):
+The program [`examples/C/block_gmres.c`](https://github.com/JuliaSmoothOptimizers/Krylov.jl/blob/main/interfaces/examples/C/block_gmres.c) solves `A X = B` for several right-hand sides at once with block GMRES. The block `B` has size `n×p`, is stored by columns, and must have full column rank (see [Block Krylov solvers](@ref ref-block)). Replace `KRYLOV_BLOCK_GMRES` with `KRYLOV_BLOCK_MINRES` to use block MINRES.
 
 ```c
 #include <math.h>

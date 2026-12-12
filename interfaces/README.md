@@ -31,7 +31,7 @@ interfaces/
 ├── examples/                     C and Fortran examples
 ├── test/
 │   ├── test_libkrylov.jl         Julia tests of LibKrylov (without loading the library)
-│   ├── C/                        all solvers, API behaviour, block solvers
+│   ├── C/                        all solvers, API behavior, block solvers
 │   └── Fortran/                  all solvers, block solvers
 └── JULIAC_VERSION                version of JuliaC.jl used by the CI and the releases
 ```
