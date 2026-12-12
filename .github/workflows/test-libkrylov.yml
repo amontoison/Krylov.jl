@@ -315,6 +315,7 @@ jobs:
       # script tests the published archives in release-libkrylov.yml.
       # -----------------------------------------------------------------------
       - name: Run C, Fortran, pkg-config and CMake tests
+        timeout-minutes: 30
         shell: bash
         run: |
           bash interfaces/scripts/run_bundle_tests.sh \

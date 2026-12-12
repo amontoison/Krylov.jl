@@ -156,11 +156,12 @@ for f in $(grep -oE '`[A-Za-z0-9.-]+\.txt`' "$BUNDLE/licenses/README.md" | tr -d
 done
 # Library names cited in the README, such as libgmp or libstdc++.
 listed="$(grep -oE 'lib[A-Za-z0-9_+-]+' "$BUNDLE/licenses/README.md" | sort -u)"
-# Library names of the bundle: libgmp.so.10, libgmp.10.dylib and libgmp-10.dll
-# give libgmp. A suffix -N can be part of the name (libpcre2-8.so.0) or a
-# version (libgmp-10.dll), so the name is tried with and without it.
+# Library names of the bundle: libgmp.so.10, libgmp.10.dylib, libgmp-10.dll and
+# libopenblas64_.0.3.30.so give libgmp and libopenblas64_. A suffix -N can be
+# part of the name (libpcre2-8.so.0) or a version (libgmp-10.dll), so the name
+# is tried with and without it.
 for path in $(find "$BUNDLE/lib" "$BUNDLE/bin" -maxdepth 2 \( -name 'lib*.so*' -o -name 'lib*.dylib' -o -name 'lib*.dll' \) 2> /dev/null); do
-  name="$(basename "$path" | sed -E 's/\.so(\..*)?$//; s/(\.[0-9]+)*\.dylib$//; s/\.dll$//')"
+  name="$(basename "$path" | sed -E 's/\.so(\..*)?$//; s/\.dylib$//; s/\.dll$//; s/(\.[0-9]+)+$//')"
   [ "$name" = libkrylov ] && continue
   short="$(sed -E 's/-[0-9]+$//' <<< "$name")"
   if grep -qxF -- "$name" <<< "$listed" || grep -qxF -- "$short" <<< "$listed"; then

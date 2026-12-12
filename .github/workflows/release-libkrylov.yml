@@ -340,6 +340,7 @@ jobs:
           bash interfaces/scripts/check_versions.sh bundle release-bundle "${{ matrix.lib }}"
 
       - name: Run C, Fortran, pkg-config and CMake tests against the archive
+        timeout-minutes: 30
         shell: bash
         run: bash interfaces/scripts/run_bundle_tests.sh release-bundle "${{ matrix.lib }}"
 
