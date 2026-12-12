@@ -40,15 +40,15 @@ int krylov_solve(KrylovWorkspace *ws,
                  void *userdata,
                  const KrylovOptions *opts); // NULL = solver defaults
 
-int     krylov_get_x(KrylovWorkspace *ws, void *x, int64_t n);
-int     krylov_get_y(KrylovWorkspace *ws, void *y, int64_t m);
+int     krylov_get_x(KrylovWorkspace *ws, void *x, int64_t nx);
+int     krylov_get_y(KrylovWorkspace *ws, void *y, int64_t ny);
 int     krylov_is_solved(KrylovWorkspace *ws);         // 1 = converged
 int     krylov_niter(KrylovWorkspace *ws);
 double  krylov_elapsed_time(KrylovWorkspace *ws);
 int     krylov_status(KrylovWorkspace *ws);           // KrylovStatus value
 int64_t krylov_status_message(KrylovWorkspace *ws, char *buf, int64_t len);
 int64_t krylov_residual_norms(KrylovWorkspace *ws, void *buf, int64_t len);
-int     krylov_warm_start(KrylovWorkspace *ws, const void *x0, int64_t n);
+int     krylov_warm_start(KrylovWorkspace *ws, const void *x0, int64_t nx);
 int     krylov_warm_start2(KrylovWorkspace *ws, const void *x0, const void *y0,
                            int64_t nx, int64_t ny);
 int     krylov_workspace_free(KrylovWorkspace *ws);
@@ -89,7 +89,7 @@ The four slots play different roles, and their vector lengths follow the operato
 For square systems `m == n`, so all these lengths coincide. This is the common case (CG, GMRES). The distinction matters for least-squares and least-norm solvers, where `A` is rectangular.
 
 !!! note "GPMR is special"
-    For `KRYLOV_GPMR` the second callback slot is not the adjoint of `A`. It is a separate operator `B` (size `n × m`) used by the block formulation `[0 A; B 0]`. Pass the product of `B` where `matvec_At` would normally go.
+    For `KRYLOV_GPMR` the second callback slot is not the adjoint of `A`. It is a separate operator `B` of size `n × m`, and GPMR solves the system `[I A; B I] [x; y] = [b; c]`. Pass the product with `B` where `matvec_At` would normally go.
 
 ## [Data types and precision](@id ref-datatypes)
 
@@ -102,7 +102,7 @@ A workspace is created for one element type, selected with `KrylovDataType`:
 | `KRYLOV_COMPLEX32` | `float _Complex`  | `complex(c_float_complex)`  | `ComplexF32` |
 | `KRYLOV_COMPLEX64` | `double _Complex` | `complex(c_double_complex)` | `ComplexF64` |
 
-All the arrays exchanged with the library must have this element type. This applies to `b`, `c`, `x0`, the vectors of the callbacks, and the destinations of `krylov_get_x` and `krylov_get_y`. Complex numbers are stored as interleaved real and imaginary parts, as in C99, Fortran and Julia, so no conversion is needed. The only device available is `KRYLOV_CPU`.
+All the arrays exchanged with the library must have this element type. This applies to `b`, `c`, `x0`, `y0`, the vectors of the callbacks, and the destinations of `krylov_get_x` and `krylov_get_y`. The residual norms are the only exception, as they are real numbers (see [Residual norms](@ref ref-status)). Complex numbers are stored as interleaved real and imaginary parts, as in C99, Fortran and Julia, so no conversion is needed. The only device available is `KRYLOV_CPU`.
 
 ## [Choosing a solver](@id ref-choosing)
 
@@ -120,11 +120,20 @@ The solvers in the right column need `matvec_At`. Pass `NULL` for the others.
 
 ### Second right-hand side
 
-TriCG, TriMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR and GPMR require a second right-hand side `c`. Pass `NULL` for `c` with the other solvers.
+TriCG, TriMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR and GPMR require a second right-hand side `c`, and return `-1` without it. Pass `NULL` for `c` with the other solvers.
 
-### Second solution
+### Solutions
 
-`krylov_get_y` returns the second solution of the solvers TriCG, TriMR, USYMLQR, GPMR, BiLQR, TriLQR, CRAIG, CRAIGMR and LNLQ. This solution has length `n` for TriCG, TriMR and USYMLQR, and length `m` for the others. For every other solver, `krylov_get_y` returns `-2`.
+`krylov_get_x` copies the solution `x`. `krylov_get_y` copies the second solution `y` of the solvers that compute two, and returns `-2` for the others. Their lengths depend on the solver:
+
+| Solvers | Length of `x` | Length of `y` |
+|---------|:-------------:|:-------------:|
+| TriCG, TriMR, USYMLQR, GPMR | `m` | `n` |
+| CRAIG, CRAIGMR, LNLQ | `n` | `m` |
+| BiLQR, TriLQR (square systems) | `n` | `n` |
+| all the others | `n` | none |
+
+The length given to `krylov_get_x`, `krylov_get_y` and `krylov_warm_start` must be the length of the corresponding solution, otherwise the function returns `-1`.
 
 ## [Options](@id ref-options)
 
@@ -141,9 +150,9 @@ Initialize each struct with its `krylov_default_*` function, then change only th
 
 The fields of `KrylovWorkspaceOptions` determine the size of the internal storage, so they are given when the workspace is created:
 
-- `memory`, default `20`. Its meaning depends on the solver:
+- `memory`, default `20`, and `5` for `block_gmres`. Its meaning depends on the solver:
   - DIOM and DQGMRES are limited-memory methods. `memory` is the number of previous basis vectors against which a new vector is orthogonalized, so it changes the iterates.
-  - GMRES, FGMRES, FOM and GPMR keep the whole basis. `memory` only sets the initial size of the storage, which grows when needed. It affects performance, not the iterates. For restarted GMRES(k), use the solve option `restart`.
+  - GMRES, FGMRES, FOM, GPMR and `block_gmres` keep the whole basis. `memory` only sets the initial size of the storage, which grows when needed. It affects performance, not the iterates. For restarted GMRES(k), use the solve option `restart`.
 - `window`, the number of past residuals used by the residual-norm estimate of MINRES, SYMMLQ, LSQR, LSMR and LSLQ, default `5`.
 
 ### Solve options
@@ -154,7 +163,7 @@ The fields of `KrylovOptions` are given to `krylov_solve`:
 - `itmax`, the iteration cap. `0` falls back to the solver default (a small multiple of the problem size).
 - `timemax`, a time limit in seconds, used by every solver. The solve stops once it is exceeded. `NaN` means no limit.
 - `verbose`. `0` is silent, a positive value prints convergence information every `verbose` iterations.
-- `lambda`, a shift or a regularization parameter, `0.0` for none. For the least-squares and least-norm solvers (LSQR, LSMR, CGLS, CRLS, LNLQ, LSLQ, CRAIG, CRAIGMR) it is the Tikhonov parameter. For the symmetric solvers (MINRES, MINRES-QLP, SYMMLQ, MINARES) it shifts the system to `(A + lambda·I) x = b`.
+- `lambda`, a shift or a regularization parameter, `0.0` for none. For the least-squares and least-norm solvers (LSLQ, LSQR, LSMR, CGLS, CRLS, CGNE, CRMR, CRAIG, CRAIGMR, LNLQ) it is the regularization parameter. For the symmetric solvers (MINRES, MINRES-QLP, SYMMLQ, MINARES) it shifts the system to `(A + lambda·I) x = b`.
 - `radius`, a trust-region constraint `‖x‖ ≤ radius` for CG, CR, CGLS, CRLS, LSQR and LSMR. `0.0` (default) means unconstrained. With `radius > 0`, the step stops on the trust-region boundary, as needed in trust-region methods for optimization.
 - `linesearch`, set to `1` to detect nonpositive curvature and stop on it (CG, CR, MINRES, MINRES-QLP). It cannot be combined with `radius > 0`.
 - `restart`, set to `1` to restart GMRES, FGMRES, FOM and `block_gmres` every `memory` iterations. This is the restarted method GMRES(k), with `k` the `memory` field of `KrylovWorkspaceOptions`.
@@ -180,7 +189,7 @@ Most functions return an `int`:
 | `krylov_get_x` | `0` | `-1` error (unknown handle or wrong size) |
 | `krylov_get_y` | `0` | `-1` error, `-2` solver has a single solution |
 | `krylov_warm_start` | `0` | `-1` error, `-2` solver does not support warm start |
-| `krylov_warm_start2` | `0` | `-1` error, `-2` solver has a single solution |
+| `krylov_warm_start2` | `0` | `-1` error, `-2` solver does not take two initial guesses |
 | `krylov_workspace_free` | `0` | `1` unknown handle |
 | `krylov_is_solved` | `1` converged | `0` not converged, `-1` unknown handle |
 | `krylov_niter` | iteration count | `-1` unknown handle |
@@ -246,7 +255,7 @@ if (krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &data, NULL) != 0) {
 
 The message is copied into the buffer, truncated if needed, and always ends with a null character. The function returns the length of the full message, so a call with `len = 0` gives the size of the buffer to allocate. The message starts with the name of the function that failed and is kept until the next error. Each thread has its own message, so a thread never reads the error of another one.
 
-The library checks the handles and the lengths given to `krylov_get_x`, `krylov_get_y`, `krylov_warm_start`, `krylov_warm_start2`, `krylov_block_get_X` and `krylov_block_warm_start`. It cannot detect the following errors, which are the responsibility of the caller:
+The library checks the handles, the required pointers (`matvec_A`, `b`, the destinations of the accessors, ...), and the lengths given to `krylov_get_x`, `krylov_get_y`, `krylov_warm_start`, `krylov_warm_start2`, `krylov_block_get_X` and `krylov_block_warm_start`. It cannot detect the following errors, which are the responsibility of the caller:
 
 - Buffers that are shorter than announced. The library assumes that `b`, `c`, the buffers of the callbacks and the buffers given to the accessors have the dimensions of the workspace. A shorter buffer leads to an out-of-bounds access, with undefined behavior.
 - A crash inside a callback. The callbacks are native code of the caller, so a segmentation fault there stops the whole process, and Julia cannot catch it.
@@ -263,9 +272,9 @@ The first call to the library starts the Julia runtime, and this start is not th
 
 ## [Warm start](@id ref-warm-start)
 
-To start a solve from an initial guess `x0`, call `krylov_warm_start(ws, x0, n)` before `krylov_solve`. The guess is copied into the workspace and used by the next solve only. Solvers that do not support warm starts return `-2`.
+To start a solve from an initial guess `x0`, call `krylov_warm_start(ws, x0, nx)` before `krylov_solve`. The guess is copied into the workspace and used by the next solve only. The least-squares and least-norm solvers (LSLQ, LSQR, LSMR, CGLS, CRLS, CGNE, CRMR, CRAIG, CRAIGMR, LNLQ) do not support warm starts, and return `-2`.
 
-The solvers with two solutions (TriCG, TriMR, GPMR, BiLQR, TriLQR, USYMLQR) take an initial guess for both unknowns through `krylov_warm_start2(ws, x0, y0, nx, ny)`. Here `x0` has the size of the primal solution (`krylov_get_x`) and `y0` the size of the dual one (`krylov_get_y`). Calling it on a single-solution solver returns `-2`. See [Warm-start](@ref warm-start) for the underlying mechanism.
+TriCG, TriMR, GPMR, BiLQR, TriLQR and USYMLQR need an initial guess for both solutions, given with `krylov_warm_start2(ws, x0, y0, nx, ny)`. Here `x0` has the length of `x` and `y0` the length of `y` (see [Solutions](@ref ref-choosing)). `krylov_warm_start` returns `-1` for these solvers, and `krylov_warm_start2` returns `-2` for all the others. See [Warm-start](@ref warm-start) for the underlying mechanism.
 
 ## [Preconditioning](@id ref-preconditioning)
 
@@ -281,13 +290,13 @@ These solvers follow the convention of Krylov.jl, with two preconditioners `M = 
 | Solvers | `matvec_M` | `matvec_N` |
 |---------|-----------|-----------|
 | LSQR, LSMR, LSLQ, CRAIG, CRAIGMR, LNLQ | `E⁻¹`, length `m` | `F⁻¹`, length `n` |
-| CGLS, CRLS (normal equations) | one preconditioner, length `n` | not used |
-| CGNE, CRMR (normal equations) | not used | one preconditioner, length `n` |
+| CGLS, CRLS | `E⁻¹`, length `m` | not used |
+| CGNE, CRMR | not used | preconditioner of length `m` |
 
-For LSQR, LSMR, LSLQ, CRAIG, CRAIGMR and LNLQ, `M` weights the residual norm and `N` the solution norm. The normal-equations methods operate directly on `AᴴA` (CGLS, CRLS) or `AAᴴ` (CGNE, CRMR). They take a single preconditioner on the `n`-space, through `matvec_M` for CGLS and CRLS, and through `matvec_N` for CGNE and CRMR.
+For LSQR, LSMR, LSLQ, CRAIG, CRAIGMR and LNLQ, `M` weights the residual norm and `N` the solution norm. CGLS and CRLS only take `M`, which weights the residual norm. CGNE and CRMR take a single preconditioner on the `m`-space, through `matvec_N`.
 
 !!! note "Solvers with two right-hand sides"
-    Preconditioning is not exposed yet for GPMR, which has its own `C, D, E, F` operators, and for the other solvers with two right-hand sides (TriCG, TriMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR). `matvec_M` and `matvec_N` are ignored for these solvers.
+    Preconditioning is not exposed yet for GPMR, which has its own `C`, `D`, `E` and `F` operators, and for the other solvers with two right-hand sides (TriCG, TriMR, BiLQR, TriLQR, USYMLQ, USYMQR, USYMLQR). `matvec_M` and `matvec_N` are ignored for these solvers.
 
 See [Preconditioners](@ref preconditioners) for guidance on choosing one.
 
@@ -313,8 +322,8 @@ int     krylov_block_workspace_create(KrylovBlockSolverType solver,
                                       const KrylovWorkspaceOptions *wopts,
                                       KrylovBlockWorkspace **ws);
 int     krylov_block_solve(KrylovBlockWorkspace *ws, KrylovBlockMatvec matvec_A,
-                           KrylovBlockMatvec matvec_M,  // left (block_gmres) or centered (block_minres), NULL = none
-                           KrylovBlockMatvec matvec_N,  // right (block_gmres only), NULL = none
+                           KrylovBlockMatvec matvec_M,  // left or centered, NULL = none
+                           KrylovBlockMatvec matvec_N,  // right (block_gmres), NULL = none
                            const void *B, void *userdata, const KrylovOptions *opts);
 int     krylov_block_get_X(KrylovBlockWorkspace *ws, void *X, int64_t n, int64_t p);
 int     krylov_block_is_solved(KrylovBlockWorkspace *ws);
@@ -323,7 +332,8 @@ double  krylov_block_elapsed_time(KrylovBlockWorkspace *ws);
 int     krylov_block_status(KrylovBlockWorkspace *ws);  // KrylovStatus value
 int64_t krylov_block_status_message(KrylovBlockWorkspace *ws, char *buf, int64_t len);
 int64_t krylov_block_residual_norms(KrylovBlockWorkspace *ws, void *buf, int64_t len);
-int     krylov_block_warm_start(KrylovBlockWorkspace *ws, const void *X0, int64_t n, int64_t p);
+int     krylov_block_warm_start(KrylovBlockWorkspace *ws, const void *X0,
+                                int64_t n, int64_t p);
 int     krylov_block_workspace_free(KrylovBlockWorkspace *ws);
 ```
 
@@ -333,7 +343,7 @@ The differences with the other solvers are:
 - Blocks are stored by columns, like a Fortran or LAPACK matrix. Entry `(i, j)` of an `n×p` block is at offset `i + j*n`. This applies to `B`, `X`, `X0`, and to the blocks `X` and `Y` of the callbacks.
 - The callback receives the number of columns `p` and applies `A` to all of them in one call.
 - `B` must have full column rank. The block methods orthonormalize the right-hand sides, so linearly dependent columns, such as a repeated right-hand side, cause a breakdown.
-- The workspace option `memory` only applies to `block_gmres`. The solve options (`atol`, `rtol`, `itmax`, `verbose`, ...) work as for the other solvers.
+- The workspace option `memory` only applies to `block_gmres`, with the default `5`. The solve options `atol`, `rtol`, `itmax`, `timemax`, `verbose` and `history` work as for the other solvers, and `restart` and `reorthogonalization` apply to `block_gmres`.
 - Both block solvers accept a preconditioner `matvec_M`, which is a left preconditioner for `block_gmres` and a centered one for `block_minres`. Only `block_gmres` uses a right preconditioner `matvec_N`, and `block_minres` ignores it.
 
 The [C interface](@ref c-interface) and [Fortran interface](@ref fortran-interface) pages contain complete programs with block solvers.

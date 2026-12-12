@@ -48,8 +48,8 @@ const STRUCTS = [
 ]
 
 const FIELD_DOCS = Dict(
-  "memory"              => "0: 20. Krylov basis size (GMRES, FOM, DIOM, DQGMRES, GPMR)",
-  "window"              => "0: 5. Window of the residual-norm estimate",
+  "memory"              => "0: 20, 5 for block_gmres. Krylov basis size (GMRES family, GPMR)",
+  "window"              => "0: 5. Residual-norm estimate (MINRES, SYMMLQ, LSQR, LSMR, LSLQ)",
   "atol"                => "NaN: sqrt(eps) of the precision. Absolute tolerance",
   "rtol"                => "NaN: sqrt(eps) of the precision. Relative tolerance",
   "itmax"               => "0: solver default. Maximum number of iterations",
@@ -62,7 +62,7 @@ const FIELD_DOCS = Dict(
   "restart"             => "0 or 1. Restart every `memory` iterations (GMRES family)",
   "reorthogonalization" => "0 or 1. Reorthogonalize the Krylov basis",
   "linesearch"          => "0 or 1. Stop on nonpositive curvature",
-  "history"             => "0 or 1. Record the residual norms (krylov_residual_norms)",
+  "history"             => "0 or 1. Record the residual norms",
 )
 
 const C_FIELD_TYPE = Dict(Cint => "int", Cdouble => "double")
@@ -88,7 +88,8 @@ const FUNCTION_DOCS = Dict{String,String}(
     "Copy the message of the last error into `buf`, a buffer of `len` bytes. The\n" *
     "message is truncated if needed and always ends with a null character.\n" *
     "Returns the length of the message, or 0 if no error occurred. With `len` = 0,\n" *
-    "nothing is written and only the length is returned. Each thread has its own message.",
+    "nothing is written and only the length is returned. Each thread has its own\n" *
+    "message.",
   "krylov_solve" =>
     "Solve the linear system with the solver of the workspace.\n" *
     "  matvec_A  : y = A x (required)\n" *
@@ -102,11 +103,13 @@ const FUNCTION_DOCS = Dict{String,String}(
     "  opts      : solve options, {null} to use the defaults\n" *
     "Returns 0, -1 on error, or -3 if a callback returned a nonzero value.",
   "krylov_get_x" =>
-    "Copy the solution (length n) into `x`. Returns 0, or -1 on error.",
+    "Copy the solution into `x`, of length `nx`. It is m for TriCG, TriMR, USYMLQR\n" *
+    "and GPMR, and n for the others.\n" *
+    "Returns 0, or -1 on error.",
   "krylov_get_y" =>
     "Copy the second solution into `y`, for TriCG, TriMR, USYMLQR, GPMR, BiLQR,\n" *
-    "TriLQR, CRAIG, CRAIGMR and LNLQ. Its length is n for TriCG, TriMR and USYMLQR,\n" *
-    "and m for the others.\n" *
+    "TriLQR, CRAIG, CRAIGMR and LNLQ. Its length `ny` is n for TriCG, TriMR, USYMLQR\n" *
+    "and GPMR, and m for the others.\n" *
     "Returns 0, -1 on error, or -2 if the solver has a single solution.",
   "krylov_is_solved" =>
     "Return 1 if the last solve converged, 0 if it did not, or -1 on error.",
@@ -115,25 +118,29 @@ const FUNCTION_DOCS = Dict{String,String}(
   "krylov_elapsed_time" =>
     "Return the duration of the last solve in seconds, or -1.0 on error.",
   "krylov_status" =>
-    "Return the status of the last solve, a KrylovStatus value, or -1 if the handle is unknown.",
+    "Return the status of the last solve, a KrylovStatus value, or -1 if the handle\n" *
+    "is unknown.",
   "krylov_status_message" =>
-    "Copy the status of the last solve as text into `buf`, for example \"solution good\n" *
-    "enough given atol and rtol\". `buf` and `len` work as in krylov_last_error. The text\n" *
-    "comes from Krylov.jl and may change between versions: test krylov_status instead.\n" *
+    "Copy the status of the last solve as text into `buf`, for example \"solution\n" *
+    "good enough given atol and rtol\". `buf` and `len` work as in krylov_last_error.\n" *
+    "The text comes from Krylov.jl and may change between versions, so test the\n" *
+    "value of krylov_status instead.\n" *
     "Returns the length of the text, or -1 if the handle is unknown.",
   "krylov_residual_norms" =>
     "Copy the residual norms of the last solve into `buf`, an array of `len` float\n" *
     "(KRYLOV_FLOAT32, KRYLOV_COMPLEX32) or double (KRYLOV_FLOAT64, KRYLOV_COMPLEX64).\n" *
-    "They are only recorded when the option `history` is 1. Returns the number of norms,\n" *
-    "which can exceed `len`, or -1 if the handle is unknown.",
+    "The norms are only recorded when the solve option `history` is 1.\n" *
+    "Returns the number of norms, which can exceed `len`, or -1 if the handle is unknown.",
   "krylov_warm_start" =>
-    "Set the initial guess (length n) of the next solve.\n" *
-    "Returns 0, -1 on error, or -2 if the solver does not support warm starts.",
+    "Set the initial guess of the next solve, of length `nx` (see krylov_get_x).\n" *
+    "The solvers with two solutions use krylov_warm_start2 instead.\n" *
+    "Returns 0, -1 on error, or -2 if the solver does not support warm starts\n" *
+    "(LSLQ, LSQR, LSMR, CGLS, CRLS, CGNE, CRMR, CRAIG, CRAIGMR and LNLQ).",
   "krylov_warm_start2" =>
     "Set both initial guesses of the next solve, for TriCG, TriMR, GPMR, BiLQR,\n" *
     "TriLQR and USYMLQR. `x0` has the length of the solution (nx) and `y0` the\n" *
     "length of the second solution (ny).\n" *
-    "Returns 0, -1 on error, or -2 if the solver has a single solution.",
+    "Returns 0, -1 on error, or -2 for the other solvers.",
   "krylov_workspace_free" =>
     "Free the workspace. The handle must not be used afterwards.\n" *
     "Returns 0, or 1 if the handle is unknown.",
@@ -148,10 +155,12 @@ const FUNCTION_DOCS = Dict{String,String}(
     "             preconditioner of block_minres, {nullf} for none\n" *
     "  matvec_N : Y = N^-1 X, right preconditioner of block_gmres, {nullf} for none\n" *
     "  B        : right-hand sides, m-by-p, column-major\n" *
+    "  userdata : passed unchanged to every callback\n" *
     "  opts     : solve options, {null} to use the defaults\n" *
     "Returns 0, -1 on error, or -3 if a callback returned a nonzero value.",
   "krylov_block_get_X" =>
-    "Copy the n-by-p solution block (column-major) into `X`. Returns 0, or -1 on error.",
+    "Copy the n-by-p solution block (column-major) into `X`.\n" *
+    "Returns 0, or -1 on error.",
   "krylov_block_is_solved" =>
     "Return 1 if the last block solve converged, 0 if it did not, or -1 on error.",
   "krylov_block_niter" =>
@@ -162,10 +171,12 @@ const FUNCTION_DOCS = Dict{String,String}(
     "Return the status of the last block solve, a KrylovStatus value, or -1 if the handle\n" *
     "is unknown.",
   "krylov_block_status_message" =>
-    "Copy the status of the last block solve as text into `buf`, as krylov_status_message.\n" *
+    "Copy the status of the last block solve as text into `buf`, as\n" *
+    "krylov_status_message.\n" *
     "Returns the length of the text, or -1 if the handle is unknown.",
   "krylov_block_residual_norms" =>
-    "Copy the residual norms of the last block solve into `buf`, as krylov_residual_norms.\n" *
+    "Copy the residual norms of the last block solve into `buf`, as\n" *
+    "krylov_residual_norms.\n" *
     "Returns the number of norms, or -1 if the handle is unknown.",
   "krylov_block_warm_start" =>
     "Set the initial guess (n-by-p block) of the next block solve.\n" *
@@ -198,7 +209,8 @@ end
 
 f_comment(io, text; indent="") = foreach(l -> println(io, indent, rstrip("! " * l)), split(text, '\n'))
 
-c_section(io, title) = println(io, "\n/* ", "-"^71, "\n * ", title, "\n * ", "-"^71, " */\n")
+c_section(io, title; lead=true) =
+  println(io, lead ? "\n" : "", "/* ", "-"^71, "\n * ", title, "\n * ", "-"^71, " */\n")
 indent_lines(text, pad) = join([isempty(l) ? l : pad * l for l in split(text, '\n')], '\n')
 
 f_section(io, title) = println(io, "\n  ! ", "-"^71, "\n  ! ", title, "\n  ! ", "-"^71, "\n")
@@ -330,14 +342,15 @@ typedef struct KrylovBlockWorkspace KrylovBlockWorkspace;""")
  * Return 0 on success. Any other value stops the solve, which returns -3. */
 typedef int (*KrylovMatvec)(const void *x, void *y, void *userdata);
 
-/* Y = A X or Y = M^-1 X for blocks of p columns, stored column-major. */
+/* Y = A X or Y = M^-1 X for blocks of p columns, stored column-major.
+ * Same return value as KrylovMatvec. */
 typedef int (*KrylovBlockMatvec)(const void *X, void *Y, int64_t p, void *userdata);""")
 
   c_section(io, "Functions")
   block = false
   for (name, ret, args) in sigs
     if startswith(name, "krylov_block_") && !block
-      c_section(io, "Block solvers (block_gmres and block_minres)")
+      c_section(io, "Block solvers (block_gmres and block_minres)"; lead=false)
       block = true
     end
     c_comment(io, c_doc(FUNCTION_DOCS[name]))
@@ -418,7 +431,7 @@ function write_f_header(io)
     end function krylov_matvec
   end interface
 
-  ! Y = A X or Y = M^-1 X for blocks of p columns.
+  ! Y = A X or Y = M^-1 X for blocks of p columns. Same return value as krylov_matvec.
   abstract interface
     function krylov_block_matvec(x, y, p, userdata) bind(c) result(ret)
       use iso_c_binding

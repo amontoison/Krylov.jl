@@ -106,8 +106,8 @@
 
   ! Options given to krylov_workspace_create. 0 means the solver default.
   type, bind(c) :: KrylovWorkspaceOptions
-    integer(c_int) :: memory  ! 0: 20. Krylov basis size (GMRES, FOM, DIOM, DQGMRES, GPMR)
-    integer(c_int) :: window  ! 0: 5. Window of the residual-norm estimate
+    integer(c_int) :: memory  ! 0: 20, 5 for block_gmres. Krylov basis size (GMRES family, GPMR)
+    integer(c_int) :: window  ! 0: 5. Residual-norm estimate (MINRES, SYMMLQ, LSQR, LSMR, LSLQ)
   end type KrylovWorkspaceOptions
 
   ! Options given to krylov_solve. NaN or 0 means the solver default.
@@ -124,7 +124,7 @@
     integer(c_int) :: restart              ! 0 or 1. Restart every `memory` iterations (GMRES family)
     integer(c_int) :: reorthogonalization  ! 0 or 1. Reorthogonalize the Krylov basis
     integer(c_int) :: linesearch           ! 0 or 1. Stop on nonpositive curvature
-    integer(c_int) :: history              ! 0 or 1. Record the residual norms (krylov_residual_norms)
+    integer(c_int) :: history              ! 0 or 1. Record the residual norms
   end type KrylovOptions
 
   ! -----------------------------------------------------------------------
@@ -141,7 +141,7 @@
     end function krylov_matvec
   end interface
 
-  ! Y = A X or Y = M^-1 X for blocks of p columns.
+  ! Y = A X or Y = M^-1 X for blocks of p columns. Same return value as krylov_matvec.
   abstract interface
     function krylov_block_matvec(x, y, p, userdata) bind(c) result(ret)
       use iso_c_binding
@@ -185,7 +185,8 @@
     ! Copy the message of the last error into `buf`, a buffer of `len` bytes. The
     ! message is truncated if needed and always ends with a null character.
     ! Returns the length of the message, or 0 if no error occurred. With `len` = 0,
-    ! nothing is written and only the length is returned. Each thread has its own message.
+    ! nothing is written and only the length is returned. Each thread has its own
+    ! message.
     function krylov_last_error(buf, len) &
         bind(c, name='krylov_last_error') result(ret)
       use iso_c_binding
@@ -237,26 +238,28 @@
       integer(c_int)        :: ret
     end function krylov_solve
 
-    ! Copy the solution (length n) into `x`. Returns 0, or -1 on error.
-    function krylov_get_x(ws, x, n) &
+    ! Copy the solution into `x`, of length `nx`. It is m for TriCG, TriMR, USYMLQR
+    ! and GPMR, and n for the others.
+    ! Returns 0, or -1 on error.
+    function krylov_get_x(ws, x, nx) &
         bind(c, name='krylov_get_x') result(ret)
       use iso_c_binding
       type(c_ptr), value        :: ws
       type(c_ptr), value        :: x
-      integer(c_int64_t), value :: n
+      integer(c_int64_t), value :: nx
       integer(c_int)            :: ret
     end function krylov_get_x
 
     ! Copy the second solution into `y`, for TriCG, TriMR, USYMLQR, GPMR, BiLQR,
-    ! TriLQR, CRAIG, CRAIGMR and LNLQ. Its length is n for TriCG, TriMR and USYMLQR,
-    ! and m for the others.
+    ! TriLQR, CRAIG, CRAIGMR and LNLQ. Its length `ny` is n for TriCG, TriMR, USYMLQR
+    ! and GPMR, and m for the others.
     ! Returns 0, -1 on error, or -2 if the solver has a single solution.
-    function krylov_get_y(ws, y, m) &
+    function krylov_get_y(ws, y, ny) &
         bind(c, name='krylov_get_y') result(ret)
       use iso_c_binding
       type(c_ptr), value        :: ws
       type(c_ptr), value        :: y
-      integer(c_int64_t), value :: m
+      integer(c_int64_t), value :: ny
       integer(c_int)            :: ret
     end function krylov_get_y
 
@@ -284,7 +287,8 @@
       real(c_double)     :: ret
     end function krylov_elapsed_time
 
-    ! Return the status of the last solve, a KrylovStatus value, or -1 if the handle is unknown.
+    ! Return the status of the last solve, a KrylovStatus value, or -1 if the handle
+    ! is unknown.
     function krylov_status(ws) &
         bind(c, name='krylov_status') result(ret)
       use iso_c_binding
@@ -292,9 +296,10 @@
       integer(c_int)     :: ret
     end function krylov_status
 
-    ! Copy the status of the last solve as text into `buf`, for example "solution good
-    ! enough given atol and rtol". `buf` and `len` work as in krylov_last_error. The text
-    ! comes from Krylov.jl and may change between versions: test krylov_status instead.
+    ! Copy the status of the last solve as text into `buf`, for example "solution
+    ! good enough given atol and rtol". `buf` and `len` work as in krylov_last_error.
+    ! The text comes from Krylov.jl and may change between versions, so test the
+    ! value of krylov_status instead.
     ! Returns the length of the text, or -1 if the handle is unknown.
     function krylov_status_message(ws, buf, len) &
         bind(c, name='krylov_status_message') result(ret)
@@ -307,8 +312,8 @@
 
     ! Copy the residual norms of the last solve into `buf`, an array of `len` float
     ! (KRYLOV_FLOAT32, KRYLOV_COMPLEX32) or double (KRYLOV_FLOAT64, KRYLOV_COMPLEX64).
-    ! They are only recorded when the option `history` is 1. Returns the number of norms,
-    ! which can exceed `len`, or -1 if the handle is unknown.
+    ! The norms are only recorded when the solve option `history` is 1.
+    ! Returns the number of norms, which can exceed `len`, or -1 if the handle is unknown.
     function krylov_residual_norms(ws, buf, len) &
         bind(c, name='krylov_residual_norms') result(ret)
       use iso_c_binding
@@ -318,21 +323,23 @@
       integer(c_int64_t)        :: ret
     end function krylov_residual_norms
 
-    ! Set the initial guess (length n) of the next solve.
-    ! Returns 0, -1 on error, or -2 if the solver does not support warm starts.
-    function krylov_warm_start(ws, x0, n) &
+    ! Set the initial guess of the next solve, of length `nx` (see krylov_get_x).
+    ! The solvers with two solutions use krylov_warm_start2 instead.
+    ! Returns 0, -1 on error, or -2 if the solver does not support warm starts
+    ! (LSLQ, LSQR, LSMR, CGLS, CRLS, CGNE, CRMR, CRAIG, CRAIGMR and LNLQ).
+    function krylov_warm_start(ws, x0, nx) &
         bind(c, name='krylov_warm_start') result(ret)
       use iso_c_binding
       type(c_ptr), value        :: ws
       type(c_ptr), value        :: x0
-      integer(c_int64_t), value :: n
+      integer(c_int64_t), value :: nx
       integer(c_int)            :: ret
     end function krylov_warm_start
 
     ! Set both initial guesses of the next solve, for TriCG, TriMR, GPMR, BiLQR,
     ! TriLQR and USYMLQR. `x0` has the length of the solution (nx) and `y0` the
     ! length of the second solution (ny).
-    ! Returns 0, -1 on error, or -2 if the solver has a single solution.
+    ! Returns 0, -1 on error, or -2 for the other solvers.
     function krylov_warm_start2(ws, x0, y0, nx, ny) &
         bind(c, name='krylov_warm_start2') result(ret)
       use iso_c_binding
@@ -378,6 +385,7 @@
     !              preconditioner of block_minres, c_null_funptr for none
     !   matvec_N : Y = N^-1 X, right preconditioner of block_gmres, c_null_funptr for none
     !   B        : right-hand sides, m-by-p, column-major
+    !   userdata : passed unchanged to every callback
     !   opts     : solve options, c_null_ptr to use the defaults
     ! Returns 0, -1 on error, or -3 if a callback returned a nonzero value.
     function krylov_block_solve(ws, matvec_A, matvec_M, matvec_N, B, userdata, opts) &
@@ -393,7 +401,8 @@
       integer(c_int)        :: ret
     end function krylov_block_solve
 
-    ! Copy the n-by-p solution block (column-major) into `X`. Returns 0, or -1 on error.
+    ! Copy the n-by-p solution block (column-major) into `X`.
+    ! Returns 0, or -1 on error.
     function krylov_block_get_X(ws, X, n, p) &
         bind(c, name='krylov_block_get_X') result(ret)
       use iso_c_binding
@@ -437,7 +446,8 @@
       integer(c_int)     :: ret
     end function krylov_block_status
 
-    ! Copy the status of the last block solve as text into `buf`, as krylov_status_message.
+    ! Copy the status of the last block solve as text into `buf`, as
+    ! krylov_status_message.
     ! Returns the length of the text, or -1 if the handle is unknown.
     function krylov_block_status_message(ws, buf, len) &
         bind(c, name='krylov_block_status_message') result(ret)
@@ -448,7 +458,8 @@
       integer(c_int64_t)                   :: ret
     end function krylov_block_status_message
 
-    ! Copy the residual norms of the last block solve into `buf`, as krylov_residual_norms.
+    ! Copy the residual norms of the last block solve into `buf`, as
+    ! krylov_residual_norms.
     ! Returns the number of norms, or -1 if the handle is unknown.
     function krylov_block_residual_norms(ws, buf, len) &
         bind(c, name='krylov_block_residual_norms') result(ret)

@@ -234,14 +234,14 @@ _residuals(stats) = stats.residuals
 
 function _typed_residuals!(ws::Krylov.KrylovWorkspace{T, FC, S}, ptr, len) where {T, FC, S}
   r = _residuals(ws.stats)
-  k = min(length(r), Int(len))
+  k = ptr == C_NULL ? 0 : min(length(r), Int(len))
   k > 0 && copyto!(unsafe_wrap(Vector{T}, Ptr{T}(ptr), k), 1, r, 1, k)
   Int64(length(r))
 end
 
 function _typed_get_x!(ws::Krylov.KrylovWorkspace{T, FC, S}, x_ptr, n) where {T, FC, S}
   x = Krylov.solution(ws, 1)
-  Int(n) == length(x) || throw(DimensionMismatch("the length of x must be the number of columns n"))
+  Int(n) == length(x) || throw(DimensionMismatch("the length of x is not the length of the solution"))
   copyto!(unsafe_wrap(Vector{FC}, Ptr{FC}(x_ptr), Int(n)), x)
   Cint(0)
 end
@@ -249,7 +249,7 @@ end
 function _typed_get_y!(ws::Krylov.KrylovWorkspace{T, FC, S}, y_ptr, m) where {T, FC, S}
   Krylov.solution_count(ws) == 2 || return Cint(-2)
   y = Krylov.solution(ws, 2)
-  Int(m) == length(y) || throw(DimensionMismatch("the length of y must be the number of rows m"))
+  Int(m) == length(y) || throw(DimensionMismatch("the length of y is not the length of the second solution"))
   copyto!(unsafe_wrap(Vector{FC}, Ptr{FC}(y_ptr), Int(m)), y)
   Cint(0)
 end
@@ -258,7 +258,8 @@ function _typed_warm_start!(ws::Krylov.KrylovWorkspace{T, FC, S}, x0_ptr, n) whe
   # Bypass Krylov.warm_start! to avoid trim-incompatible string interpolation in its
   # error path.  We inline the same logic: allocate Δx if needed, copy x0, set flag.
   hasfield(typeof(ws), :Δx) || return Cint(-2)   # solver does not support warm start
-  Int(n) == length(ws.x) || throw(DimensionMismatch("the length of x0 must be the length of the solution x"))
+  hasfield(typeof(ws), :Δy) && throw(ArgumentError("this solver needs two initial guesses, use krylov_warm_start2"))
+  Int(n) == length(ws.x) || throw(DimensionMismatch("the length of x0 is not the length of the solution"))
   x0 = unsafe_wrap(Vector{FC}, Ptr{FC}(x0_ptr), Int(n))
   if isempty(ws.Δx)
     ws.Δx = similar(ws.x)
@@ -274,8 +275,8 @@ end
 # nx / ny are the buffer lengths the caller passed; they must match ws.x / ws.y.
 function _typed_warm_start2!(ws::Krylov.KrylovWorkspace{T, FC, S}, x0_ptr, y0_ptr, nx, ny) where {T, FC, S}
   hasfield(typeof(ws), :Δy) || return Cint(-2)   # not a two-solution solver
-  Int(nx) == length(ws.x) || throw(DimensionMismatch("the length of x0 must be the length of the solution x"))
-  Int(ny) == length(ws.y) || throw(DimensionMismatch("the length of y0 must be the length of the solution y"))
+  Int(nx) == length(ws.x) || throw(DimensionMismatch("the length of x0 is not the length of the solution"))
+  Int(ny) == length(ws.y) || throw(DimensionMismatch("the length of y0 is not the length of the second solution"))
   x0 = unsafe_wrap(Vector{FC}, Ptr{FC}(x0_ptr), Int(nx))
   y0 = unsafe_wrap(Vector{FC}, Ptr{FC}(y0_ptr), Int(ny))
   isempty(ws.Δx) && (ws.Δx = similar(ws.x))
@@ -517,6 +518,7 @@ end
 # TriCG / TriMR: two-RHS + τ and ν (quasi-definite diagonal parameters).
 # NaN sentinel → use Krylov.jl defaults (τ=1.0, ν=-1.0).  M/N ignored.
 function _typed_solve_tau_nu!(ws::Krylov.KrylovWorkspace{T, FC, S}, fptr_A, fptr_At, fptr_M, fptr_N, b_ptr, c_ptr, userdata, opts) where {T, FC, S}
+  c_ptr == C_NULL && throw(ArgumentError("this solver needs the second right-hand side c"))
   A  = COperator{FC}(ws.m, ws.n, fptr_A, fptr_At, userdata)
   b  = unsafe_wrap(Vector{FC}, Ptr{FC}(b_ptr), ws.m)
   c  = unsafe_wrap(Vector{FC}, Ptr{FC}(c_ptr), ws.n)
@@ -529,6 +531,7 @@ end
 
 # Basic two-RHS solvers (BiLQR / TriLQR / USYMLQ / USYMQR / USYMLQR).  M/N ignored.
 function _typed_solve_two_rhs!(ws::Krylov.KrylovWorkspace{T, FC, S}, fptr_A, fptr_At, fptr_M, fptr_N, b_ptr, c_ptr, userdata, opts) where {T, FC, S}
+  c_ptr == C_NULL && throw(ArgumentError("this solver needs the second right-hand side c"))
   A  = COperator{FC}(ws.m, ws.n, fptr_A, fptr_At, userdata)
   b  = unsafe_wrap(Vector{FC}, Ptr{FC}(b_ptr), ws.m)
   c  = unsafe_wrap(Vector{FC}, Ptr{FC}(c_ptr), ws.n)
@@ -541,6 +544,8 @@ end
 # GPMR has its own preconditioner family (C, D, E, F), not exposed: M/N ignored.
 # It does accept reorthogonalization.
 function _typed_solve_gpmr!(ws::Krylov.KrylovWorkspace{T, FC, S}, fptr_A, fptr_B, fptr_M, fptr_N, b_ptr, c_ptr, userdata, opts) where {T, FC, S}
+  c_ptr == C_NULL && throw(ArgumentError("this solver needs the second right-hand side c"))
+  fptr_B == C_NULL && throw(ArgumentError("GPMR needs the operator B, given in matvec_At"))
   A  = COperator{FC}(ws.m, ws.n, fptr_A, C_NULL, userdata)
   B  = COperator{FC}(ws.n, ws.m, fptr_B, C_NULL, userdata)
   b  = unsafe_wrap(Vector{FC}, Ptr{FC}(b_ptr), ws.m)
@@ -2863,19 +2868,19 @@ end
 
 function _typed_block_residuals!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, ptr, len) where {T, FC, SV, SM}
   r = ws.stats.residuals
-  k = min(length(r), Int(len))
+  k = ptr == C_NULL ? 0 : min(length(r), Int(len))
   k > 0 && copyto!(unsafe_wrap(Vector{T}, Ptr{T}(ptr), k), 1, r, 1, k)
   Int64(length(r))
 end
 
 function _typed_block_get_X!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, X_ptr, n, p) where {T, FC, SV, SM}
-  (Int(n), Int(p)) == size(ws.X) || throw(DimensionMismatch("X must be an n×p block"))
+  (Int(n), Int(p)) == size(ws.X) || throw(DimensionMismatch("X must be an n-by-p block"))
   copyto!(unsafe_wrap(Matrix{FC}, Ptr{FC}(X_ptr), (Int(n), Int(p))), ws.X)
   Cint(0)
 end
 
 function _typed_block_warm_start!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, X0_ptr, n, p) where {T, FC, SV, SM}
-  (Int(n), Int(p)) == (ws.n, ws.p) || throw(DimensionMismatch("X0 must be an n×p block"))
+  (Int(n), Int(p)) == (ws.n, ws.p) || throw(DimensionMismatch("X0 must be an n-by-p block"))
   X0 = unsafe_wrap(Matrix{FC}, Ptr{FC}(X0_ptr), (Int(n), Int(p)))
   if size(ws.ΔX) != (ws.n, ws.p)
     ws.ΔX = SM(undef, ws.n, ws.p)

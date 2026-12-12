@@ -85,6 +85,9 @@ function _copy_string(s::String, buf::Ptr{UInt8}, len::Int64)::Int64
   return Int64(n)
 end
 
+# Raises an error for a NULL pointer given where a value is required.
+_require(ptr::Ptr, msg::String) = ptr == C_NULL && throw(ArgumentError(msg))
+
 _check_sizes(m::Int64, n::Int64) =
   (m > 0 && n > 0) || throw(ArgumentError("the dimensions must be positive"))
 
@@ -133,6 +136,7 @@ end
 Base.@ccallable function krylov_workspace_create(solver::Cint, m::Int64, n::Int64, dtype::Cint, device::Cint,
                                                  wopts_ptr::Ptr{Cvoid}, ws_out::Ptr{Ptr{Cvoid}})::Cint
   try
+    _require(ws_out, "ws must not be NULL")
     _check_sizes(m, n)
     if device != 0
       _set_error("krylov_workspace_create", "invalid device")
@@ -154,6 +158,8 @@ Base.@ccallable function krylov_solve(ws_ptr::Ptr{Cvoid}, fptr_A::Ptr{Cvoid}, fp
                                       fptr_M::Ptr{Cvoid}, fptr_N::Ptr{Cvoid}, b_ptr::Ptr{Cvoid},
                                       c_ptr::Ptr{Cvoid}, userdata::Ptr{Cvoid}, opts_ptr::Ptr{Cvoid})::Cint
   try
+    _require(fptr_A, "matvec_A must not be NULL")
+    _require(b_ptr, "b must not be NULL")
     r = _do_solve!(ws_ptr, fptr_A, fptr_At, fptr_M, fptr_N, b_ptr, c_ptr, userdata, opts_ptr)
     r == -1 && _set_error("krylov_solve", _INVALID_HANDLE)
     r
@@ -162,11 +168,12 @@ Base.@ccallable function krylov_solve(ws_ptr::Ptr{Cvoid}, fptr_A::Ptr{Cvoid}, fp
   end
 end
 
-@export_sig krylov_get_x "int" (ws, "KrylovWorkspace*") (x, "void*") (n, "int64_t")
+@export_sig krylov_get_x "int" (ws, "KrylovWorkspace*") (x, "void*") (nx, "int64_t")
 
-Base.@ccallable function krylov_get_x(ws_ptr::Ptr{Cvoid}, x_ptr::Ptr{Cvoid}, n::Int64)::Cint
+Base.@ccallable function krylov_get_x(ws_ptr::Ptr{Cvoid}, x_ptr::Ptr{Cvoid}, nx::Int64)::Cint
   try
-    r = _do_get_x!(ws_ptr, x_ptr, n)
+    _require(x_ptr, "x must not be NULL")
+    r = _do_get_x!(ws_ptr, x_ptr, nx)
     r == -1 && _set_error("krylov_get_x", _INVALID_HANDLE)
     r
   catch e
@@ -174,11 +181,12 @@ Base.@ccallable function krylov_get_x(ws_ptr::Ptr{Cvoid}, x_ptr::Ptr{Cvoid}, n::
   end
 end
 
-@export_sig krylov_get_y "int" (ws, "KrylovWorkspace*") (y, "void*") (m, "int64_t")
+@export_sig krylov_get_y "int" (ws, "KrylovWorkspace*") (y, "void*") (ny, "int64_t")
 
-Base.@ccallable function krylov_get_y(ws_ptr::Ptr{Cvoid}, y_ptr::Ptr{Cvoid}, m::Int64)::Cint
+Base.@ccallable function krylov_get_y(ws_ptr::Ptr{Cvoid}, y_ptr::Ptr{Cvoid}, ny::Int64)::Cint
   try
-    r = _do_get_y!(ws_ptr, y_ptr, m)
+    _require(y_ptr, "y must not be NULL")
+    r = _do_get_y!(ws_ptr, y_ptr, ny)
     r == -1 && _set_error("krylov_get_y", _INVALID_HANDLE)
     r == -2 && _set_error("krylov_get_y", "the solver has a single solution")
     r
@@ -237,11 +245,12 @@ Base.@ccallable function krylov_residual_norms(ws_ptr::Ptr{Cvoid}, buf::Ptr{Cvoi
   r
 end
 
-@export_sig krylov_warm_start "int" (ws, "KrylovWorkspace*") (x0, "const void*") (n, "int64_t")
+@export_sig krylov_warm_start "int" (ws, "KrylovWorkspace*") (x0, "const void*") (nx, "int64_t")
 
-Base.@ccallable function krylov_warm_start(ws_ptr::Ptr{Cvoid}, x0_ptr::Ptr{Cvoid}, n::Int64)::Cint
+Base.@ccallable function krylov_warm_start(ws_ptr::Ptr{Cvoid}, x0_ptr::Ptr{Cvoid}, nx::Int64)::Cint
   try
-    r = _do_warm_start!(ws_ptr, x0_ptr, n)
+    _require(x0_ptr, "x0 must not be NULL")
+    r = _do_warm_start!(ws_ptr, x0_ptr, nx)
     r == -1 && _set_error("krylov_warm_start", _INVALID_HANDLE)
     r == -2 && _set_error("krylov_warm_start", "the solver does not support warm starts")
     r
@@ -255,9 +264,11 @@ end
 Base.@ccallable function krylov_warm_start2(ws_ptr::Ptr{Cvoid}, x0_ptr::Ptr{Cvoid}, y0_ptr::Ptr{Cvoid},
                                             nx::Int64, ny::Int64)::Cint
   try
+    _require(x0_ptr, "x0 must not be NULL")
+    _require(y0_ptr, "y0 must not be NULL")
     r = _do_warm_start2!(ws_ptr, x0_ptr, y0_ptr, nx, ny)
     r == -1 && _set_error("krylov_warm_start2", _INVALID_HANDLE)
-    r == -2 && _set_error("krylov_warm_start2", "the solver has a single solution")
+    r == -2 && _set_error("krylov_warm_start2", "the solver does not support warm starts with two initial guesses")
     r
   catch e
     _fail("krylov_warm_start2", e)
@@ -285,6 +296,7 @@ Base.@ccallable function krylov_block_workspace_create(solver::Cint, m::Int64, n
                                                        device::Cint, wopts_ptr::Ptr{Cvoid},
                                                        ws_out::Ptr{Ptr{Cvoid}})::Cint
   try
+    _require(ws_out, "ws must not be NULL")
     _check_sizes(m, n)
     p > 0 || throw(ArgumentError("the number of right-hand sides must be positive"))
     if device != 0
@@ -307,6 +319,8 @@ Base.@ccallable function krylov_block_solve(ws_ptr::Ptr{Cvoid}, fptr_A::Ptr{Cvoi
                                             fptr_N::Ptr{Cvoid}, B_ptr::Ptr{Cvoid}, userdata::Ptr{Cvoid},
                                             opts_ptr::Ptr{Cvoid})::Cint
   try
+    _require(fptr_A, "matvec_A must not be NULL")
+    _require(B_ptr, "B must not be NULL")
     r = _do_block_solve!(ws_ptr, fptr_A, fptr_M, fptr_N, B_ptr, userdata, opts_ptr)
     r == -1 && _set_error("krylov_block_solve", _INVALID_HANDLE)
     r
@@ -319,6 +333,7 @@ end
 
 Base.@ccallable function krylov_block_get_X(ws_ptr::Ptr{Cvoid}, X_ptr::Ptr{Cvoid}, n::Int64, p::Int64)::Cint
   try
+    _require(X_ptr, "X must not be NULL")
     r = _do_block_get_X!(ws_ptr, X_ptr, n, p)
     r == -1 && _set_error("krylov_block_get_X", _INVALID_HANDLE)
     r
@@ -381,6 +396,7 @@ end
 
 Base.@ccallable function krylov_block_warm_start(ws_ptr::Ptr{Cvoid}, X0_ptr::Ptr{Cvoid}, n::Int64, p::Int64)::Cint
   try
+    _require(X0_ptr, "X0 must not be NULL")
     r = _do_block_warm_start!(ws_ptr, X0_ptr, n, p)
     r == -1 && _set_error("krylov_block_warm_start", _INVALID_HANDLE)
     r

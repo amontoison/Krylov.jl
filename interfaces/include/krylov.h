@@ -121,8 +121,8 @@ typedef enum {
 
 /* Options given to krylov_workspace_create. 0 means the solver default. */
 typedef struct {
-  int memory;  /* 0: 20. Krylov basis size (GMRES, FOM, DIOM, DQGMRES, GPMR) */
-  int window;  /* 0: 5. Window of the residual-norm estimate */
+  int memory;  /* 0: 20, 5 for block_gmres. Krylov basis size (GMRES family, GPMR) */
+  int window;  /* 0: 5. Residual-norm estimate (MINRES, SYMMLQ, LSQR, LSMR, LSLQ) */
 } KrylovWorkspaceOptions;
 
 /* Options given to krylov_solve. NaN or 0 means the solver default. */
@@ -139,7 +139,7 @@ typedef struct {
   int restart;              /* 0 or 1. Restart every `memory` iterations (GMRES family) */
   int reorthogonalization;  /* 0 or 1. Reorthogonalize the Krylov basis */
   int linesearch;           /* 0 or 1. Stop on nonpositive curvature */
-  int history;              /* 0 or 1. Record the residual norms (krylov_residual_norms) */
+  int history;              /* 0 or 1. Record the residual norms */
 } KrylovOptions;
 
 /* -----------------------------------------------------------------------
@@ -160,7 +160,8 @@ typedef struct KrylovBlockWorkspace KrylovBlockWorkspace;
  * Return 0 on success. Any other value stops the solve, which returns -3. */
 typedef int (*KrylovMatvec)(const void *x, void *y, void *userdata);
 
-/* Y = A X or Y = M^-1 X for blocks of p columns, stored column-major. */
+/* Y = A X or Y = M^-1 X for blocks of p columns, stored column-major.
+ * Same return value as KrylovMatvec. */
 typedef int (*KrylovBlockMatvec)(const void *X, void *Y, int64_t p, void *userdata);
 
 /* -----------------------------------------------------------------------
@@ -180,7 +181,8 @@ KrylovOptions krylov_default_options(void);
  * Copy the message of the last error into `buf`, a buffer of `len` bytes. The
  * message is truncated if needed and always ends with a null character.
  * Returns the length of the message, or 0 if no error occurred. With `len` = 0,
- * nothing is written and only the length is returned. Each thread has its own message.
+ * nothing is written and only the length is returned. Each thread has its own
+ * message.
  */
 int64_t krylov_last_error(char *buf, int64_t len);
 
@@ -210,16 +212,20 @@ int krylov_solve(KrylovWorkspace *ws, KrylovMatvec matvec_A, KrylovMatvec matvec
                  KrylovMatvec matvec_M, KrylovMatvec matvec_N, const void *b,
                  const void *c, void *userdata, const KrylovOptions *opts);
 
-/* Copy the solution (length n) into `x`. Returns 0, or -1 on error. */
-int krylov_get_x(KrylovWorkspace *ws, void *x, int64_t n);
+/*
+ * Copy the solution into `x`, of length `nx`. It is m for TriCG, TriMR, USYMLQR
+ * and GPMR, and n for the others.
+ * Returns 0, or -1 on error.
+ */
+int krylov_get_x(KrylovWorkspace *ws, void *x, int64_t nx);
 
 /*
  * Copy the second solution into `y`, for TriCG, TriMR, USYMLQR, GPMR, BiLQR,
- * TriLQR, CRAIG, CRAIGMR and LNLQ. Its length is n for TriCG, TriMR and USYMLQR,
- * and m for the others.
+ * TriLQR, CRAIG, CRAIGMR and LNLQ. Its length `ny` is n for TriCG, TriMR, USYMLQR
+ * and GPMR, and m for the others.
  * Returns 0, -1 on error, or -2 if the solver has a single solution.
  */
-int krylov_get_y(KrylovWorkspace *ws, void *y, int64_t m);
+int krylov_get_y(KrylovWorkspace *ws, void *y, int64_t ny);
 
 /* Return 1 if the last solve converged, 0 if it did not, or -1 on error. */
 int krylov_is_solved(KrylovWorkspace *ws);
@@ -230,13 +236,17 @@ int krylov_niter(KrylovWorkspace *ws);
 /* Return the duration of the last solve in seconds, or -1.0 on error. */
 double krylov_elapsed_time(KrylovWorkspace *ws);
 
-/* Return the status of the last solve, a KrylovStatus value, or -1 if the handle is unknown. */
+/*
+ * Return the status of the last solve, a KrylovStatus value, or -1 if the handle
+ * is unknown.
+ */
 int krylov_status(KrylovWorkspace *ws);
 
 /*
- * Copy the status of the last solve as text into `buf`, for example "solution good
- * enough given atol and rtol". `buf` and `len` work as in krylov_last_error. The text
- * comes from Krylov.jl and may change between versions: test krylov_status instead.
+ * Copy the status of the last solve as text into `buf`, for example "solution
+ * good enough given atol and rtol". `buf` and `len` work as in krylov_last_error.
+ * The text comes from Krylov.jl and may change between versions, so test the
+ * value of krylov_status instead.
  * Returns the length of the text, or -1 if the handle is unknown.
  */
 int64_t krylov_status_message(KrylovWorkspace *ws, char *buf, int64_t len);
@@ -244,22 +254,24 @@ int64_t krylov_status_message(KrylovWorkspace *ws, char *buf, int64_t len);
 /*
  * Copy the residual norms of the last solve into `buf`, an array of `len` float
  * (KRYLOV_FLOAT32, KRYLOV_COMPLEX32) or double (KRYLOV_FLOAT64, KRYLOV_COMPLEX64).
- * They are only recorded when the option `history` is 1. Returns the number of norms,
- * which can exceed `len`, or -1 if the handle is unknown.
+ * The norms are only recorded when the solve option `history` is 1.
+ * Returns the number of norms, which can exceed `len`, or -1 if the handle is unknown.
  */
 int64_t krylov_residual_norms(KrylovWorkspace *ws, void *buf, int64_t len);
 
 /*
- * Set the initial guess (length n) of the next solve.
- * Returns 0, -1 on error, or -2 if the solver does not support warm starts.
+ * Set the initial guess of the next solve, of length `nx` (see krylov_get_x).
+ * The solvers with two solutions use krylov_warm_start2 instead.
+ * Returns 0, -1 on error, or -2 if the solver does not support warm starts
+ * (LSLQ, LSQR, LSMR, CGLS, CRLS, CGNE, CRMR, CRAIG, CRAIGMR and LNLQ).
  */
-int krylov_warm_start(KrylovWorkspace *ws, const void *x0, int64_t n);
+int krylov_warm_start(KrylovWorkspace *ws, const void *x0, int64_t nx);
 
 /*
  * Set both initial guesses of the next solve, for TriCG, TriMR, GPMR, BiLQR,
  * TriLQR and USYMLQR. `x0` has the length of the solution (nx) and `y0` the
  * length of the second solution (ny).
- * Returns 0, -1 on error, or -2 if the solver has a single solution.
+ * Returns 0, -1 on error, or -2 for the other solvers.
  */
 int krylov_warm_start2(KrylovWorkspace *ws, const void *x0, const void *y0, int64_t nx,
                        int64_t ny);
@@ -269,7 +281,6 @@ int krylov_warm_start2(KrylovWorkspace *ws, const void *x0, const void *y0, int6
  * Returns 0, or 1 if the handle is unknown.
  */
 int krylov_workspace_free(KrylovWorkspace *ws);
-
 
 /* -----------------------------------------------------------------------
  * Block solvers (block_gmres and block_minres)
@@ -293,6 +304,7 @@ int krylov_block_workspace_create(KrylovBlockSolverType solver, int64_t m, int64
  *              preconditioner of block_minres, NULL for none
  *   matvec_N : Y = N^-1 X, right preconditioner of block_gmres, NULL for none
  *   B        : right-hand sides, m-by-p, column-major
+ *   userdata : passed unchanged to every callback
  *   opts     : solve options, NULL to use the defaults
  * Returns 0, -1 on error, or -3 if a callback returned a nonzero value.
  */
@@ -300,7 +312,10 @@ int krylov_block_solve(KrylovBlockWorkspace *ws, KrylovBlockMatvec matvec_A,
                        KrylovBlockMatvec matvec_M, KrylovBlockMatvec matvec_N,
                        const void *B, void *userdata, const KrylovOptions *opts);
 
-/* Copy the n-by-p solution block (column-major) into `X`. Returns 0, or -1 on error. */
+/*
+ * Copy the n-by-p solution block (column-major) into `X`.
+ * Returns 0, or -1 on error.
+ */
 int krylov_block_get_X(KrylovBlockWorkspace *ws, void *X, int64_t n, int64_t p);
 
 /* Return 1 if the last block solve converged, 0 if it did not, or -1 on error. */
@@ -319,13 +334,15 @@ double krylov_block_elapsed_time(KrylovBlockWorkspace *ws);
 int krylov_block_status(KrylovBlockWorkspace *ws);
 
 /*
- * Copy the status of the last block solve as text into `buf`, as krylov_status_message.
+ * Copy the status of the last block solve as text into `buf`, as
+ * krylov_status_message.
  * Returns the length of the text, or -1 if the handle is unknown.
  */
 int64_t krylov_block_status_message(KrylovBlockWorkspace *ws, char *buf, int64_t len);
 
 /*
- * Copy the residual norms of the last block solve into `buf`, as krylov_residual_norms.
+ * Copy the residual norms of the last block solve into `buf`, as
+ * krylov_residual_norms.
  * Returns the number of norms, or -1 if the handle is unknown.
  */
 int64_t krylov_block_residual_norms(KrylovBlockWorkspace *ws, void *buf, int64_t len);

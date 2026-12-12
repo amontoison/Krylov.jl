@@ -847,7 +847,7 @@ function test_errors_and_status()
         x = zeros(n + 1)
         ret = GC.@preserve x krylov_get_x(ws, Base.unsafe_convert(Ptr{Cvoid}, pointer(x)), Int64(n + 1))
         @test ret == -1
-        @test last_error() == "krylov_get_x: the length of x must be the number of columns n"
+        @test last_error() == "krylov_get_x: the length of x is not the length of the solution"
     finally
         @test krylov_workspace_free(ws) == 0
     end
@@ -868,6 +868,55 @@ function test_errors_and_status()
     ret, _ = try_create(KRYLOV_CG, 0, n, KRYLOV_FLOAT64)
     @test ret == -1
     @test last_error() == "krylov_workspace_create: the dimensions must be positive"
+end
+
+# Which solvers accept krylov_warm_start and krylov_warm_start2.
+function test_warm_start_support()
+    m, n = 6, 4
+    x0 = ones(n); y0 = ones(m)
+    # least-squares solvers: no warm start
+    ret, ws = try_create(KRYLOV_LSQR, m, n, KRYLOV_FLOAT64)
+    r = GC.@preserve x0 krylov_warm_start(ws, Base.unsafe_convert(Ptr{Cvoid}, pointer(x0)), Int64(n))
+    @test r == -2
+    @test last_error() == "krylov_warm_start: the solver does not support warm starts"
+    krylov_workspace_free(ws)
+    # two solutions: krylov_warm_start is refused, krylov_warm_start2 is needed
+    ret, ws = try_create(KRYLOV_TRICG, m, n, KRYLOV_FLOAT64)
+    r = GC.@preserve y0 krylov_warm_start(ws, Base.unsafe_convert(Ptr{Cvoid}, pointer(y0)), Int64(m))
+    @test r == -1
+    @test last_error() == "krylov_warm_start: this solver needs two initial guesses, use krylov_warm_start2"
+    krylov_workspace_free(ws)
+    # CRAIG has two solutions but no warm start
+    ret, ws = try_create(KRYLOV_CRAIG, m, n, KRYLOV_FLOAT64)
+    @test c_warm_start2(ws, x0, y0) == -2
+    @test last_error() == "krylov_warm_start2: the solver does not support warm starts with two initial guesses"
+    krylov_workspace_free(ws)
+end
+
+# NULL pointers given where a value is required are reported as errors.
+function test_null_pointers()
+    n = 4
+    ret, ws = try_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64)
+    cb = CB_A_F64
+    @test krylov_solve(ws, cb, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL, C_NULL) == -1
+    @test last_error() == "krylov_solve: b must not be NULL"
+    b = ones(n)
+    r = GC.@preserve b krylov_solve(ws, C_NULL, C_NULL, C_NULL, C_NULL,
+                                    Base.unsafe_convert(Ptr{Cvoid}, pointer(b)), C_NULL, C_NULL, C_NULL)
+    @test r == -1
+    @test last_error() == "krylov_solve: matvec_A must not be NULL"
+    @test krylov_get_x(ws, C_NULL, Int64(n)) == -1
+    @test last_error() == "krylov_get_x: x must not be NULL"
+    krylov_workspace_free(ws)
+    @test krylov_workspace_create(KRYLOV_CG, Int64(n), Int64(n), KRYLOV_FLOAT64, KRYLOV_CPU, C_NULL, Ptr{Ptr{Cvoid}}(C_NULL)) == -1
+    @test last_error() == "krylov_workspace_create: ws must not be NULL"
+    # the second right-hand side of TriCG
+    ret, ws = try_create(KRYLOV_TRICG, n, n, KRYLOV_FLOAT64)
+    r = GC.@preserve b krylov_solve(ws, cb, cb, C_NULL, C_NULL,
+                                    Base.unsafe_convert(Ptr{Cvoid}, pointer(b)), C_NULL, C_NULL, C_NULL)
+    @test r == -1
+    @test last_error() == "krylov_solve: this solver needs the second right-hand side c"
+    krylov_workspace_free(ws)
 end
 
 # Every status string of Krylov.jl maps to a KrylovStatus code, "unknown" excepted.
@@ -978,6 +1027,8 @@ end
 
     @testset "warm_start2" begin
         test_warm_start2()
+        test_warm_start_support()
+        test_null_pointers()
     end
 
     @testset "preconditioning (M/N)" begin

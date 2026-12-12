@@ -50,6 +50,14 @@ static int matvec_A(const void *xv, void *yv, void *userdata)
   return 0;
 }
 
+/* Print the return code and the message of the last error. */
+static void print_error(int ret)
+{
+  char msg[256];
+  krylov_last_error(msg, sizeof msg);
+  fprintf(stderr, "error %d: %s\n", ret, msg);
+}
+
 /* -------------------------------------------------------------------------
  * main
  * ------------------------------------------------------------------------- */
@@ -77,7 +85,7 @@ int main(void)
                                     NULL,    /* workspace options (NULL = defaults) */
                                     &ws);
   if (ret != 0) {
-    fprintf(stderr, "krylov_workspace_create failed (%d)\n", ret);
+    print_error(ret);
     return 1;
   }
 
@@ -98,7 +106,7 @@ int main(void)
                      &A,         /* userdata forwarded to matvec_A */
                      &opts);     /* solver options (NULL = all defaults) */
   if (ret != 0) {
-    fprintf(stderr, "krylov_solve failed (%d)\n", ret);
+    print_error(ret);
     krylov_workspace_free(ws);
     return 1;
   }
@@ -108,7 +116,7 @@ int main(void)
    * --------------------------------------------------------------------- */
   ret = krylov_get_x(ws, x, N);
   if (ret != 0) {
-    fprintf(stderr, "krylov_get_x failed (%d)\n", ret);
+    print_error(ret);
     krylov_workspace_free(ws);
     return 1;
   }

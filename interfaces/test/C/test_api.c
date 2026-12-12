@@ -443,7 +443,7 @@ static void test_errors_and_status(void)
 
     CHECK(krylov_get_x(ws, x, n + 1) == -1, "get_x with a wrong length returns -1");
     krylov_last_error(msg, sizeof msg);
-    CHECK(strcmp(msg, "krylov_get_x: the length of x must be the number of columns n") == 0,
+    CHECK(strcmp(msg, "krylov_get_x: the length of x is not the length of the solution") == 0,
           "message of a wrong length");
     krylov_workspace_free(ws);
 
