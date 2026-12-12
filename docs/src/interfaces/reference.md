@@ -45,7 +45,9 @@ int     krylov_get_y(KrylovWorkspace *ws, void *y, int64_t m);
 int     krylov_is_solved(KrylovWorkspace *ws);         // 1 = converged
 int     krylov_niter(KrylovWorkspace *ws);
 double  krylov_elapsed_time(KrylovWorkspace *ws);
-int64_t krylov_status(KrylovWorkspace *ws, char *buf, int64_t len);
+int     krylov_status(KrylovWorkspace *ws);           // KrylovStatus value
+int64_t krylov_status_message(KrylovWorkspace *ws, char *buf, int64_t len);
+int64_t krylov_residual_norms(KrylovWorkspace *ws, void *buf, int64_t len);
 int     krylov_warm_start(KrylovWorkspace *ws, const void *x0, int64_t n);
 int     krylov_warm_start2(KrylovWorkspace *ws, const void *x0, const void *y0,
                            int64_t nx, int64_t ny);
@@ -131,7 +133,7 @@ There are two option structs, used at different times:
 | Struct | Passed to | Fields |
 |--------|-----------|--------|
 | `KrylovWorkspaceOptions` | `krylov_workspace_create` | `memory`, `window` |
-| `KrylovOptions` | `krylov_solve` | `atol`, `rtol`, `itmax`, `verbose`, `lambda`, `tau`, `nu`, `timemax`, `radius`, `restart`, `reorthogonalization`, `linesearch` |
+| `KrylovOptions` | `krylov_solve` | `atol`, `rtol`, `itmax`, `verbose`, `lambda`, `tau`, `nu`, `timemax`, `radius`, `restart`, `reorthogonalization`, `linesearch`, `history` |
 
 Initialize each struct with its `krylov_default_*` function, then change only the fields you need. In the default values, `0` for an integer and `NaN` for a floating-point number mean that the solver uses its own default. A solver ignores the fields that do not apply to it. Setting `lambda` for CG, for example, has no effect.
 
@@ -158,6 +160,7 @@ The fields of `KrylovOptions` are given to `krylov_solve`:
 - `restart`, set to `1` to restart GMRES, FGMRES, FOM and `block_gmres` every `memory` iterations. This is the restarted method GMRES(k), with `k` the `memory` field of `KrylovWorkspaceOptions`.
 - `reorthogonalization`, set to `1` to reorthogonalize the Krylov basis (GMRES, FGMRES, FOM, DIOM, DQGMRES, GPMR, `block_gmres`). Each iteration costs more, but the basis stays closer to orthogonal in floating-point arithmetic.
 - `tau`, `nu`, the diagonal scalings of the saddle-point system solved by TriCG and TriMR. `NaN` falls back to `1.0` and `-1.0` respectively.
+- `history`, set to `1` to record the residual norms of each iteration, which `krylov_residual_norms` then returns.
 
 ```c
 // DQGMRES truncated to the 10 most recent Krylov basis vectors
@@ -182,7 +185,9 @@ Most functions return an `int`:
 | `krylov_is_solved` | `1` converged | `0` not converged, `-1` unknown handle |
 | `krylov_niter` | iteration count | `-1` unknown handle |
 | `krylov_elapsed_time` | seconds (`double`) | `-1.0` unknown handle |
-| `krylov_status` | length of the status (`int64_t`) | `-1` unknown handle |
+| `krylov_status` | `KrylovStatus` value | `-1` unknown handle |
+| `krylov_status_message` | length of the text (`int64_t`) | `-1` unknown handle |
+| `krylov_residual_norms` | number of norms (`int64_t`) | `-1` unknown handle |
 | `krylov_last_error` | length of the message (`int64_t`) | |
 
 The block functions (`krylov_block_*`) follow the same conventions.
@@ -191,9 +196,41 @@ Check the return codes of `krylov_workspace_create` and `krylov_solve` before re
 
 ## [Status of a solve](@id ref-status)
 
-`krylov_status` copies a short description of how the last solve ended, such as `"solution good enough given atol and rtol"` or `"maximum number of iterations exceeded"`. It is the `status` field of the statistics of Krylov.jl. It works like `krylov_last_error`, described below.
+`krylov_status` tells how the last solve ended, with a value of the enumeration `KrylovStatus`:
 
-The residual norm is not available through the C interface. Most solvers only record the residual norms when the history is kept (`history = true` in Julia), which the C interface does not enable, and the quantity that they monitor differs from one solver to another. To check a solution, compute the residual `b - A x` with your own operator.
+| Value | Meaning |
+|-------|---------|
+| `KRYLOV_STATUS_UNKNOWN` | no solve yet |
+| `KRYLOV_STATUS_CONVERGED` | the tolerances are satisfied |
+| `KRYLOV_STATUS_PARTIALLY_CONVERGED` | only one of the two solutions satisfies the tolerances (BiLQR, TriLQR) |
+| `KRYLOV_STATUS_MAX_ITERATIONS` | `itmax` iterations reached |
+| `KRYLOV_STATUS_TIME_LIMIT` | `timemax` seconds reached |
+| `KRYLOV_STATUS_USER_EXIT` | stopped at the request of the user |
+| `KRYLOV_STATUS_TRUST_REGION` | the solution is on the trust-region boundary (`radius > 0`) |
+| `KRYLOV_STATUS_NONPOSITIVE_CURVATURE` | nonpositive curvature detected (`linesearch` or `radius`) |
+| `KRYLOV_STATUS_BREAKDOWN` | breakdown of the method |
+| `KRYLOV_STATUS_ILL_CONDITIONED` | the condition number is too large |
+| `KRYLOV_STATUS_INCONSISTENT` | the system seems inconsistent |
+| `KRYLOV_STATUS_NUMERICAL_ISSUES` | numerical issues |
+
+`krylov_is_solved` returns `1` for `KRYLOV_STATUS_CONVERGED`, and also for some other outcomes that Krylov.jl considers as solved, for example a step on the trust-region boundary or nonpositive curvature with `linesearch`.
+
+`krylov_status_message` copies the status as text, for example `"solution good enough given atol and rtol"`. It works like `krylov_last_error`, described below. The text comes from Krylov.jl and is more precise than the code, but it may change between versions, so a program should test `krylov_status` and only print the text.
+
+### Residual norms
+
+With the solve option `history = 1`, the solver records a residual norm at each iteration, and `krylov_residual_norms(ws, buf, len)` copies them into `buf`. The norms are real numbers, so `buf` is an array of `float` for `KRYLOV_FLOAT32` and `KRYLOV_COMPLEX32`, and of `double` for the two other types. The function returns the number of norms, which can be larger than `len`, and `0` without `history`. Call it with `len = 0` to get the size of the array to allocate:
+
+```c
+KrylovOptions opts = krylov_default_options();
+opts.history = 1;
+krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &data, &opts);
+int64_t k = krylov_residual_norms(ws, NULL, 0);
+double *res = malloc(k * sizeof(double));
+krylov_residual_norms(ws, res, k);  // res[0] = ‖b‖, res[k-1] = last residual norm
+```
+
+The quantity recorded is the one that Krylov.jl stores in `stats.residuals`, so it depends on the solver. It is `‖b - A x‖` for most solvers, an estimate of it for some, and the norm of the residual of the primal system for BiLQR and TriLQR. The documentation of each solver in Krylov.jl gives the details. Recording the history costs a little memory and time, so `history` is off by default.
 
 ## [Error handling and safety](@id ref-errors)
 
@@ -207,7 +244,7 @@ if (krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &data, NULL) != 0) {
 }
 ```
 
-The message is copied into the buffer, truncated if needed, and always ends with a null character. The function returns the length of the full message, so a call with `len = 0` gives the size of the buffer to allocate. The message starts with the name of the function that failed and is kept until the next error. There is a single message for the whole process, so with several threads it may come from another thread.
+The message is copied into the buffer, truncated if needed, and always ends with a null character. The function returns the length of the full message, so a call with `len = 0` gives the size of the buffer to allocate. The message starts with the name of the function that failed and is kept until the next error. Each thread has its own message, so a thread never reads the error of another one.
 
 The library checks the handles and the lengths given to `krylov_get_x`, `krylov_get_y`, `krylov_warm_start`, `krylov_warm_start2`, `krylov_block_get_X` and `krylov_block_warm_start`. It cannot detect the following errors, which are the responsibility of the caller:
 
@@ -217,6 +254,12 @@ The library checks the handles and the lengths given to `krylov_get_x`, `krylov_
 ### Thread safety
 
 The library can be called from several threads. The tables that record the workspaces are protected by a lock, so workspaces can be created, used and freed from different threads at the same time. A given workspace must only be used by one thread at a time, and the callbacks must be thread-safe if the solves run in parallel.
+
+The first call to the library starts the Julia runtime, and this start is not thread-safe. Make a first call from a single thread, for example `krylov_get_version`, before other threads call the library.
+
+### One Julia runtime per process
+
+`libkrylov` contains the Julia runtime, and a process can only hold one Julia runtime. A program must therefore not load `libkrylov` together with another library compiled with `juliac`, or inside a Julia session. For example, a C or Fortran solver that links to `libkrylov` cannot be called from Julia through `ccall`: loading it would start a second runtime, and the process would most likely crash. From Julia, use Krylov.jl directly.
 
 ## [Warm start](@id ref-warm-start)
 
@@ -277,7 +320,9 @@ int     krylov_block_get_X(KrylovBlockWorkspace *ws, void *X, int64_t n, int64_t
 int     krylov_block_is_solved(KrylovBlockWorkspace *ws);
 int     krylov_block_niter(KrylovBlockWorkspace *ws);
 double  krylov_block_elapsed_time(KrylovBlockWorkspace *ws);
-int64_t krylov_block_status(KrylovBlockWorkspace *ws, char *buf, int64_t len);
+int     krylov_block_status(KrylovBlockWorkspace *ws);  // KrylovStatus value
+int64_t krylov_block_status_message(KrylovBlockWorkspace *ws, char *buf, int64_t len);
+int64_t krylov_block_residual_norms(KrylovBlockWorkspace *ws, void *buf, int64_t len);
 int     krylov_block_warm_start(KrylovBlockWorkspace *ws, const void *X0, int64_t n, int64_t p);
 int     krylov_block_workspace_free(KrylovBlockWorkspace *ws);
 ```

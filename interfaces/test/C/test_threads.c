@@ -1,6 +1,8 @@
 /*
  * test_threads.c: several threads of the application create, use and free
  * workspaces at the same time. Each workspace is used by a single thread.
+ * The first call to the library, which starts the Julia runtime, is made by
+ * the main thread before the others start.
  *
  * Compile (after building libkrylov, see docs/src/interfaces/building.md):
  *   gcc -O2 -pthread -o test_threads interfaces/test/C/test_threads.c \
@@ -62,6 +64,10 @@ int main(void)
 {
     pthread_t threads[N_THREADS];
     int failures[N_THREADS] = { 0 };
+
+    /* First call: starts the Julia runtime. */
+    int major, minor, patch;
+    krylov_get_version(&major, &minor, &patch);
 
     for (int t = 0; t < N_THREADS; t++)
         if (pthread_create(&threads[t], NULL, worker, &failures[t]) != 0) {

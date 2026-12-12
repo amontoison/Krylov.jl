@@ -17,7 +17,7 @@ depend on the platform. For example, GMP is `libgmp.so.10` on Linux,
 | libopenlibm (OpenLibm) | MIT, BSD and ISC | `openlibm.txt` |
 | libgmp (GMP) | LGPL-3.0-or-later or GPL-2.0-or-later | `LGPL-3.0.txt`, `GPL-3.0.txt`, `GPL-2.0.txt` |
 | libmpfr (MPFR) | LGPL-3.0-or-later | `LGPL-3.0.txt`, `GPL-3.0.txt` |
-| libgcc_s, libgfortran, libstdc++, libatomic (GCC runtime) | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | `GPL-3.0.txt`, `GCC-RUNTIME-EXCEPTION.txt` |
+| libgcc_s (libgcc_s_seh on Windows), libgfortran, libstdc++, libatomic (GCC runtime) | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1 | `GPL-3.0.txt`, `GCC-RUNTIME-EXCEPTION.txt` |
 | libquadmath (GCC) | LGPL-2.1-or-later | `LGPL-2.1.txt` |
 | libunwind (Linux and macOS) | MIT | `libunwind.txt` |
 | libuv | MIT | `libuv.txt` |

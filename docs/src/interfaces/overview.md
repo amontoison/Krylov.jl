@@ -13,6 +13,7 @@ Pre-built bundles for Linux (x86-64, aarch64), macOS (arm64, x86-64) and Windows
 `libkrylov` is Krylov.jl compiled ahead of time into a shared library, which ships with the Julia runtime it needs.
 For the caller, it behaves like any C library. There is no Julia process to start and no Julia code to distribute.
 A program only needs the bundle, which contains the library and the headers (`krylov.h` for C, and `krylov.f90` or `krylov_module.f90` for Fortran).
+Since the bundle contains the Julia runtime, a process cannot load `libkrylov` inside a Julia session or next to another library compiled with `juliac` (see [One Julia runtime per process](@ref ref-errors)).
 
 ### Workspaces
 

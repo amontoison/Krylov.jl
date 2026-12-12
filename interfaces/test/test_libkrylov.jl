@@ -108,7 +108,7 @@ function c_solve(ws::Ptr{Cvoid}, cb_A::Ptr{Cvoid}, cb_At::Ptr{Cvoid},
                  b::Vector; c::Union{Vector,Nothing}=nothing,
                  atol=1e-8, rtol=1e-8, itmax=0, verbose=0)
     opts = Ref(LibKrylov.KrylovOptionsC(atol, rtol, Cint(itmax), Cint(verbose),
-                                        0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)))
+                                        0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0), Cint(0)))
     GC.@preserve b opts begin
         b_ptr    = Base.unsafe_convert(Ptr{Cvoid}, pointer(b))
         opts_ptr = Base.unsafe_convert(Ptr{Cvoid}, opts)
@@ -161,7 +161,7 @@ end
 # Solve with explicit left (M) and/or right (N) preconditioner callbacks.
 function c_solve_mn(ws::Ptr{Cvoid}, cb_A::Ptr{Cvoid}, cb_M::Ptr{Cvoid}, cb_N::Ptr{Cvoid},
                     b::Vector; atol=1e-8, rtol=1e-8)
-    opts = Ref(LibKrylov.KrylovOptionsC(atol, rtol, Cint(0), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)))
+    opts = Ref(LibKrylov.KrylovOptionsC(atol, rtol, Cint(0), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0), Cint(0)))
     GC.@preserve b opts begin
         b_ptr    = Base.unsafe_convert(Ptr{Cvoid}, pointer(b))
         opts_ptr = Base.unsafe_convert(Ptr{Cvoid}, opts)
@@ -176,7 +176,7 @@ function solve_with(ws::Ptr{Cvoid}, cb_A::Ptr{Cvoid}, b::Vector;
                     atol=1e-10, rtol=1e-10, itmax=0, lambda=0.0, radius=0.0,
                     timemax=NaN, restart=0, reorth=0, linesearch=0)
     opts = Ref(LibKrylov.KrylovOptionsC(atol, rtol, Cint(itmax), Cint(0), lambda, NaN, NaN,
-                                        timemax, radius, Cint(restart), Cint(reorth), Cint(linesearch)))
+                                        timemax, radius, Cint(restart), Cint(reorth), Cint(linesearch), Cint(0)))
     GC.@preserve b opts begin
         krylov_solve(ws, cb_A, cb_At, cb_M, cb_N,
                      Base.unsafe_convert(Ptr{Cvoid}, pointer(b)), C_NULL, C_NULL,
@@ -290,10 +290,10 @@ function last_error()
 end
 
 function status(ws)
-    len = LibKrylov.krylov_status(ws, Ptr{UInt8}(C_NULL), Int64(0))
+    len = LibKrylov.krylov_status_message(ws, Ptr{UInt8}(C_NULL), Int64(0))
     len < 0 && return nothing
     buf = zeros(UInt8, len + 1)
-    GC.@preserve buf LibKrylov.krylov_status(ws, pointer(buf), Int64(length(buf)))
+    GC.@preserve buf LibKrylov.krylov_status_message(ws, pointer(buf), Int64(length(buf)))
     String(buf[1:len])
 end
 
@@ -767,7 +767,7 @@ function test_block_solve()
         ret, ws = block_create(solver, n, p, KRYLOV_FLOAT64)
         @test ret == 0
         try
-            opts = Ref(LibKrylov.KrylovOptionsC(1e-10, 1e-10, Cint(200), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)))
+            opts = Ref(LibKrylov.KrylovOptionsC(1e-10, 1e-10, Cint(200), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0), Cint(0)))
             r = GC.@preserve B opts begin
                 LibKrylov.krylov_block_solve(ws, BCB_A_F64, C_NULL, C_NULL,
                     Base.unsafe_convert(Ptr{Cvoid}, pointer(B)), C_NULL,
@@ -826,9 +826,12 @@ function test_errors_and_status()
                                           C_NULL, C_NULL, C_NULL)
         @test ret == 0
         @test status(ws) == "solution good enough given atol and rtol"
+        @test LibKrylov.krylov_status(ws) == 1   # KRYLOV_STATUS_CONVERGED
+        # no history by default
+        @test LibKrylov.krylov_residual_norms(ws, C_NULL, Int64(0)) == 0
         # truncation: 5 bytes hold 4 characters and the final null character
         buf = fill(0xff, 5)
-        len = GC.@preserve buf LibKrylov.krylov_status(ws, pointer(buf), Int64(5))
+        len = GC.@preserve buf LibKrylov.krylov_status_message(ws, pointer(buf), Int64(5))
         @test len == length("solution good enough given atol and rtol")
         @test buf == UInt8['s', 'o', 'l', 'u', 0x00]
 
@@ -852,7 +855,9 @@ function test_errors_and_status()
     # invalid handles
     @test krylov_workspace_free(ws) == 1
     @test last_error() == "krylov_workspace_free: invalid workspace handle"
-    @test LibKrylov.krylov_status(ws, Ptr{UInt8}(C_NULL), Int64(0)) == -1
+    @test LibKrylov.krylov_status_message(ws, Ptr{UInt8}(C_NULL), Int64(0)) == -1
+    @test LibKrylov.krylov_status(ws) == -1
+    @test LibKrylov.krylov_residual_norms(ws, C_NULL, Int64(0)) == -1
     @test krylov_niter(ws) == -1
     @test last_error() == "krylov_niter: invalid workspace handle"
 
@@ -863,6 +868,72 @@ function test_errors_and_status()
     ret, _ = try_create(KRYLOV_CG, 0, n, KRYLOV_FLOAT64)
     @test ret == -1
     @test last_error() == "krylov_workspace_create: the dimensions must be positive"
+end
+
+# Every status string of Krylov.jl maps to a KrylovStatus code, "unknown" excepted.
+function test_status_codes()
+    src = joinpath(@__DIR__, "..", "..", "src")
+    strings = Set{String}()
+    for f in readdir(src; join=true)
+        endswith(f, ".jl") || continue
+        for m in eachmatch(r"status = \"([^\"]*)\"", read(f, String))
+            push!(strings, m.captures[1])
+        end
+    end
+    @test length(strings) > 30
+    for s in strings
+        code = LibKrylov._status_code(s)
+        if s == "unknown"
+            @test code == 0
+        else
+            @test code != 0 || error("no KrylovStatus code for \"$s\"")
+        end
+    end
+    @test LibKrylov._status_code("maximum number of iterations exceeded") == 3
+    @test LibKrylov._status_code("Only the dual solution t is good enough given atol and rtol") == 2
+end
+
+# Residual norms recorded with history = 1, and status MAX_ITERATIONS.
+function test_history()
+    n = 30
+    A = Matrix(SymTridiagonal(fill(2.0, n), fill(-1.0, n - 1)))
+    set_matrices!(Float64, A, copy(A'))
+    b = A * ones(n)
+    for (solver, T) in ((KRYLOV_CG, Float64), (KRYLOV_LSQR, Float64), (KRYLOV_BILQR, Float64))
+        ret, ws = try_create(solver, n, n, KRYLOV_FLOAT64)
+        @test ret == 0
+        opts = Ref(LibKrylov.KrylovOptionsC(1e-10, 1e-10, Cint(5), Cint(0), 0.0, NaN, NaN, NaN, 0.0,
+                                            Cint(0), Cint(0), Cint(0), Cint(1)))
+        r = GC.@preserve b opts krylov_solve(ws, CB_A_F64, CB_At_F64, C_NULL, C_NULL,
+                                             Base.unsafe_convert(Ptr{Cvoid}, pointer(b)),
+                                             Base.unsafe_convert(Ptr{Cvoid}, pointer(b)), C_NULL,
+                                             Base.unsafe_convert(Ptr{Cvoid}, opts))
+        @test r == 0
+        @test LibKrylov.krylov_status(ws) == 3   # KRYLOV_STATUS_MAX_ITERATIONS
+        k = LibKrylov.krylov_residual_norms(ws, C_NULL, Int64(0))
+        @test k > 1
+        res = zeros(k)
+        @test GC.@preserve res LibKrylov.krylov_residual_norms(ws, Base.unsafe_convert(Ptr{Cvoid}, pointer(res)), Int64(k)) == k
+        @test res[1] ≈ norm(b)
+        @test all(res .> 0)
+        krylov_workspace_free(ws)
+    end
+end
+
+# Each thread has its own error message.
+function test_thread_errors()
+    ok = fill(false, 400)
+    Threads.@threads :static for k in 1:400
+        # an error with a different message on each iteration
+        if isodd(k)
+            krylov_niter(Ptr{Cvoid}(UInt(k)))
+            ok[k] = last_error() == "krylov_niter: invalid workspace handle"
+        else
+            krylov_is_solved(Ptr{Cvoid}(UInt(k)))
+            ok[k] = last_error() == "krylov_is_solved: invalid workspace handle"
+        end
+    end
+    @test all(ok)
 end
 
 # Workspaces created, used and freed by several tasks at the same time.
@@ -929,8 +1000,17 @@ end
         test_errors_and_status()
     end
 
+    @testset "status codes" begin
+        test_status_codes()
+    end
+
+    @testset "history" begin
+        test_history()
+    end
+
     @testset "threads" begin
         test_threads()
+        test_thread_errors()
     end
 
     @testset "block solvers" begin

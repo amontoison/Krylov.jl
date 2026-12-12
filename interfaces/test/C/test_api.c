@@ -425,12 +425,14 @@ static void test_errors_and_status(void)
     KrylovWorkspace *ws = NULL;
     krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
     CHECK(krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, NULL) == 0, "solve succeeds");
-    int64_t len = krylov_status(ws, msg, sizeof msg);
+    CHECK(krylov_status(ws) == KRYLOV_STATUS_CONVERGED, "status code of a converged solve");
+    int64_t len = krylov_status_message(ws, msg, sizeof msg);
     CHECK(len > 0 && (size_t)len == strlen(msg), "status length");
     CHECK(strcmp(msg, "solution good enough given atol and rtol") == 0, "status of a converged solve");
-    CHECK(krylov_status(ws, NULL, 0) == len, "status length with len = 0");
+    CHECK(krylov_status_message(ws, NULL, 0) == len, "status length with len = 0");
+    CHECK(krylov_residual_norms(ws, NULL, 0) == 0, "no residual norms without history");
     char small[5];
-    krylov_status(ws, small, sizeof small);
+    krylov_status_message(ws, small, sizeof small);
     CHECK(strcmp(small, "solu") == 0, "status truncated to the buffer");
 
     n_calls = 0;
@@ -448,7 +450,8 @@ static void test_errors_and_status(void)
     CHECK(krylov_niter(ws) == -1, "freed handle is rejected");
     krylov_last_error(msg, sizeof msg);
     CHECK(strcmp(msg, "krylov_niter: invalid workspace handle") == 0, "message of an invalid handle");
-    CHECK(krylov_status(ws, msg, sizeof msg) == -1, "status of a freed handle returns -1");
+    CHECK(krylov_status_message(ws, msg, sizeof msg) == -1, "status of a freed handle returns -1");
+    CHECK(krylov_status(ws) == -1, "status code of a freed handle is -1");
 
     ws = NULL;
     CHECK(krylov_workspace_create(KRYLOV_CG, -1, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws) == -1,
@@ -456,6 +459,30 @@ static void test_errors_and_status(void)
     krylov_last_error(msg, sizeof msg);
     CHECK(strcmp(msg, "krylov_workspace_create: the dimensions must be positive") == 0,
           "message of a negative size");
+}
+
+static void test_history(void)
+{
+    printf("history and residual norms ...\n");
+    const int n = 32;
+    Tri A = { n, 2.0, -1.0 };
+    double b[32], res[100];
+    rhs_from_ones(&A, b);
+
+    KrylovWorkspace *ws = NULL;
+    krylov_workspace_create(KRYLOV_CG, n, n, KRYLOV_FLOAT64, KRYLOV_CPU, NULL, &ws);
+    KrylovOptions o = krylov_default_options();
+    o.history = 1;
+    o.itmax = 4;
+    CHECK(krylov_solve(ws, matvec_A, NULL, NULL, NULL, b, NULL, &A, &o) == 0, "solve with history");
+    CHECK(krylov_status(ws) == KRYLOV_STATUS_MAX_ITERATIONS, "status MAX_ITERATIONS after itmax");
+    int64_t k = krylov_residual_norms(ws, res, 100);
+    CHECK(k == 5, "itmax = 4 gives 5 residual norms");
+    double nb = 0.0;
+    for (int i = 0; i < n; i++) nb += b[i] * b[i];
+    CHECK(fabs(res[0] - sqrt(nb)) < 1e-12 * sqrt(nb), "first residual norm is the norm of b");
+    CHECK(res[k-1] < res[0], "the residual norm decreases");
+    krylov_workspace_free(ws);
 }
 
 static void test_float32(void)
@@ -496,6 +523,7 @@ int main(void)
     test_extra_options();
     test_float32();
     test_errors_and_status();
+    test_history();
 
     printf("\n%d checks passed, %d failed\n", n_pass, n_fail);
     return n_fail > 0 ? 1 : 0;

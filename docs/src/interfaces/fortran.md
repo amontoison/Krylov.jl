@@ -152,7 +152,7 @@ end program block_gmres
 - Every variable passed with `c_loc` needs the `target` attribute, including the option structs (`type(KrylovOptions), target :: opts`).
 - Arrays and structs are passed with `c_loc(array)` and `c_loc(opts)`. Pass `c_null_ptr` for an absent `b`, `c`, `opts` or `wopts`.
 - Callbacks are passed with `c_funloc(my_function)`. They must be `bind(c)` functions with three `type(c_ptr), value` arguments, which return an `integer(c_int)`: `0` on success, any other value to stop the solve. The block callbacks take a third argument `integer(c_int64_t), value :: p`, before `userdata`. Pass `c_null_funptr` for an unused callback. Inside a callback, `c_f_pointer` turns the pointers into Fortran arrays.
-- `krylov_last_error` and `krylov_status` write into a `character(kind=c_char, len=...)` buffer, passed with its length. The text ends with `c_null_char`, and the function returns its length `l`, so the text is `buf(1:l)` when it fits in the buffer.
+- `krylov_last_error` and `krylov_status_message` write into a `character(kind=c_char, len=...)` buffer, passed with its length. The text ends with `c_null_char`, and the function returns its length `l`, so the text is `buf(1:l)` when it fits in the buffer.
 - The blocks of right-hand sides and solutions are two-dimensional Fortran arrays, passed with `c_loc`.
 
 ## More examples

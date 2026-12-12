@@ -47,11 +47,13 @@ mkdir -p "$WORK/include" "$WORK/bin"
 # $WORK/src/<name>/, next to $WORK/include which holds the shipped headers.
 cp "$INCLUDE/krylov.h" "$INCLUDE/krylov.f90" "$INCLUDE/krylov_module.f90" "$WORK/include/"
 
-# Let the loader find the bundle: PATH for Windows DLLs, LD_LIBRARY_PATH on
-# Linux, DYLD_LIBRARY_PATH on macOS.
-export PATH="$LIBPATH:$PATH"
-export LD_LIBRARY_PATH="$LIBPATH:$LIBPATH/julia:${LD_LIBRARY_PATH:-}"
-export DYLD_LIBRARY_PATH="$LIBPATH:${DYLD_LIBRARY_PATH:-}"
+# Let the loader find the bundle when a test program runs: PATH for Windows
+# DLLs, LD_LIBRARY_PATH on Linux, DYLD_LIBRARY_PATH on macOS. These variables
+# are only set for the test programs: the compilers must not load the GMP and
+# MPFR of the bundle in place of their own.
+RUN_PATH="$LIBPATH:$PATH"
+RUN_LD_LIBRARY_PATH="$LIBPATH:$LIBPATH/julia:${LD_LIBRARY_PATH:-}"
+RUN_DYLD_LIBRARY_PATH="$LIBPATH:${DYLD_LIBRARY_PATH:-}"
 
 failures=()
 
@@ -66,7 +68,8 @@ check_run() {
   local name="$1" exe="$2"
   shift 2
   local out status=0
-  out="$("$exe" 2>&1)" || status=$?
+  out="$(PATH="$RUN_PATH" LD_LIBRARY_PATH="$RUN_LD_LIBRARY_PATH" \
+         DYLD_LIBRARY_PATH="$RUN_DYLD_LIBRARY_PATH" "$exe" 2>&1)" || status=$?
   echo "$out"
   if [ $status -ne 0 ]; then
     echo "exit status $status"
@@ -143,12 +146,30 @@ run_test test_all_solvers_fortran gfortran "$FT/test_all_solvers.f90"
 run_test test_block_fortran       gfortran-module "$FT/test_block.f90"
 
 # ---------------------------------------------------------------------------
-# Licenses: every license text listed in licenses/README.md is in the bundle.
+# Licenses: every library of the bundle is listed in licenses/README.md, and
+# every license text that it cites is in the bundle.
 # ---------------------------------------------------------------------------
+echo "::group::licenses"
 ok=1
 for f in $(grep -oE '`[A-Za-z0-9.-]+\.txt`' "$BUNDLE/licenses/README.md" | tr -d '`' | sort -u); do
   [ -f "$BUNDLE/licenses/$f" ] || { echo "missing licenses/$f"; ok=0; }
 done
+# Library names cited in the README, such as libgmp or libstdc++.
+listed="$(grep -oE 'lib[A-Za-z0-9_+-]+' "$BUNDLE/licenses/README.md" | sort -u)"
+# Library names of the bundle: libgmp.so.10, libgmp.10.dylib and libgmp-10.dll
+# give libgmp. A suffix -N can be part of the name (libpcre2-8.so.0) or a
+# version (libgmp-10.dll), so the name is tried with and without it.
+for path in $(find "$BUNDLE/lib" "$BUNDLE/bin" -maxdepth 2 \( -name 'lib*.so*' -o -name 'lib*.dylib' -o -name 'lib*.dll' \) 2> /dev/null); do
+  name="$(basename "$path" | sed -E 's/\.so(\..*)?$//; s/(\.[0-9]+)*\.dylib$//; s/\.dll$//')"
+  [ "$name" = libkrylov ] && continue
+  short="$(sed -E 's/-[0-9]+$//' <<< "$name")"
+  if grep -qxF -- "$name" <<< "$listed" || grep -qxF -- "$short" <<< "$listed"; then
+    echo "listed: $name"
+  else
+    echo "not listed in licenses/README.md: $name ($(basename "$path"))"; ok=0
+  fi
+done
+echo "::endgroup::"
 if [ $ok = 1 ]; then pass licenses; else fail licenses; fi
 
 # ---------------------------------------------------------------------------

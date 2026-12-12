@@ -180,6 +180,18 @@ function _typed_status(ws)
   ws.stats.status
 end
 
+# Residual norms recorded with history = 1. BiLQR and TriLQR (AdjointStats)
+# record those of the primal system.
+_residuals(stats::Krylov.AdjointStats) = stats.residuals_primal
+_residuals(stats) = stats.residuals
+
+function _typed_residuals!(ws::Krylov.KrylovWorkspace{T, FC, S}, ptr, len) where {T, FC, S}
+  r = _residuals(ws.stats)
+  k = min(length(r), Int(len))
+  k > 0 && copyto!(unsafe_wrap(Vector{T}, Ptr{T}(ptr), k), 1, r, 1, k)
+  Int64(length(r))
+end
+
 function _typed_get_x!(ws::Krylov.KrylovWorkspace{T, FC, S}, x_ptr, n) where {T, FC, S}
   x = Krylov.solution(ws, 1)
   Int(n) == length(x) || throw(DimensionMismatch("the length of x must be the number of columns n"))
@@ -238,7 +250,8 @@ function _opts_kw(opts::KrylovOptionsC, ::Type{T}) where T
   atol_v = isnan(opts.atol) ? sqrt(eps(T)) : T(opts.atol)
   rtol_v = isnan(opts.rtol) ? sqrt(eps(T)) : T(opts.rtol)
   tmax_v = isnan(opts.timemax) ? Inf : Float64(opts.timemax)
-  (atol=atol_v, rtol=rtol_v, itmax=Int(opts.itmax), verbose=Int(opts.verbose), timemax=tmax_v)
+  (atol=atol_v, rtol=rtol_v, itmax=Int(opts.itmax), verbose=Int(opts.verbose), timemax=tmax_v,
+   history=(opts.history != 0))
 end
 
 # ---------------------------------------------------------------------------
@@ -536,6 +549,11 @@ end
     sref -> "_typed_elapsed_time($(sref))",
     "Cdouble(-1.0)")
 
+  emit_dispatch(io, "_do_residuals!", "ws_ptr :: Ptr{Cvoid}, ptr :: Ptr{Cvoid}, len :: Int64",
+    "haskey(ws_key_store, ws_ptr)",
+    sref -> "_typed_residuals!($(sref), ptr, len)",
+    "Int64(-1)")
+
   emit_dispatch(io, "_do_status", "ws_ptr :: Ptr{Cvoid}",
     "haskey(ws_key_store, ws_ptr)",
     sref -> "_typed_status($(sref))",
@@ -568,7 +586,7 @@ end
     println(io, "function _do_solve!($(sig))")
     println(io, "  k = _ws_key(ws_ptr)")
     println(io, "  k == 0xff && return Cint(-1)")
-    println(io, "  opts = opts_ptr == C_NULL ? KrylovOptionsC(NaN, NaN, Cint(0), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)) : unsafe_load(Ptr{KrylovOptionsC}(opts_ptr))")
+    println(io, "  opts = opts_ptr == C_NULL ? _default_options() : unsafe_load(Ptr{KrylovOptionsC}(opts_ptr))")
     first = true
     for (si, (sname, _, _)) in enumerate(SOLVERS)
       fn = if sname == GPMR_SOLVER;              "_typed_solve_gpmr!"
@@ -708,6 +726,13 @@ function _typed_block_status(ws)
   ws.stats.status
 end
 
+function _typed_block_residuals!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, ptr, len) where {T, FC, SV, SM}
+  r = ws.stats.residuals
+  k = min(length(r), Int(len))
+  k > 0 && copyto!(unsafe_wrap(Vector{T}, Ptr{T}(ptr), k), 1, r, 1, k)
+  Int64(length(r))
+end
+
 function _typed_block_get_X!(ws::Krylov.BlockKrylovWorkspace{T, FC, SV, SM}, X_ptr, n, p) where {T, FC, SV, SM}
   (Int(n), Int(p)) == size(ws.X) || throw(DimensionMismatch("X must be an n×p block"))
   copyto!(unsafe_wrap(Matrix{FC}, Ptr{FC}(X_ptr), (Int(n), Int(p))), ws.X)
@@ -796,6 +821,8 @@ end
     sref -> "_typed_block_is_solved($(sref))", "Cint(-1)")
   emit_block_dispatch(io, "_do_block_elapsed_time", "ws_ptr :: Ptr{Cvoid}",
     sref -> "_typed_block_elapsed_time($(sref))", "Cdouble(-1.0)")
+  emit_block_dispatch(io, "_do_block_residuals!", "ws_ptr :: Ptr{Cvoid}, ptr :: Ptr{Cvoid}, len :: Int64",
+    sref -> "_typed_block_residuals!($(sref), ptr, len)", "Int64(-1)")
   emit_block_dispatch(io, "_do_block_status", "ws_ptr :: Ptr{Cvoid}",
     sref -> "_typed_block_status($(sref))", "\"\"")
   emit_block_dispatch(io, "_do_block_get_X!", "ws_ptr :: Ptr{Cvoid}, X_ptr :: Ptr{Cvoid}, n :: Int64, p :: Int64",
@@ -809,7 +836,7 @@ end
     println(io, "function _do_block_solve!($(sig))")
     println(io, "  k = _block_ws_key(ws_ptr)")
     println(io, "  k == 0xff && return Cint(-1)")
-    println(io, "  opts = opts_ptr == C_NULL ? KrylovOptionsC(NaN, NaN, Cint(0), Cint(0), 0.0, NaN, NaN, NaN, 0.0, Cint(0), Cint(0), Cint(0)) : unsafe_load(Ptr{KrylovOptionsC}(opts_ptr))")
+    println(io, "  opts = opts_ptr == C_NULL ? _default_options() : unsafe_load(Ptr{KrylovOptionsC}(opts_ptr))")
     first = true
     for (si, (sname, _, _)) in enumerate(BLOCK_SOLVERS)
       fn = sname in BLOCK_MN_SOLVERS ? "_typed_block_solve_mn!" : "_typed_block_solve!"

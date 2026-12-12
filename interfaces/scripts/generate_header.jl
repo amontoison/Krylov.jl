@@ -30,7 +30,10 @@ const ENUMS = [
   ("KrylovDeviceType", [("KRYLOV_CPU", 0)]),
   ("KrylovSolverType", [(e, i - 1) for (i, (_, _, e)) in enumerate(SOLVERS)]),
   ("KrylovBlockSolverType", [(e, i - 1) for (i, (_, _, e)) in enumerate(BLOCK_SOLVERS)]),
+  ("KrylovStatus", [(c, v) for (c, v, _) in LibKrylov.STATUS_CODES]),
 ]
+# Comments of the enumeration constants
+const ENUM_DOCS = Dict(c => d for (c, _, d) in LibKrylov.STATUS_CODES)
 const ENUM_NAMES = Set(first.(ENUMS))
 
 # ---------------------------------------------------------------------------
@@ -59,6 +62,7 @@ const FIELD_DOCS = Dict(
   "restart"             => "0 or 1. Restart every `memory` iterations (GMRES family)",
   "reorthogonalization" => "0 or 1. Reorthogonalize the Krylov basis",
   "linesearch"          => "0 or 1. Stop on nonpositive curvature",
+  "history"             => "0 or 1. Record the residual norms (krylov_residual_norms)",
 )
 
 const C_FIELD_TYPE = Dict(Cint => "int", Cdouble => "double")
@@ -84,8 +88,7 @@ const FUNCTION_DOCS = Dict{String,String}(
     "Copy the message of the last error into `buf`, a buffer of `len` bytes. The\n" *
     "message is truncated if needed and always ends with a null character.\n" *
     "Returns the length of the message, or 0 if no error occurred. With `len` = 0,\n" *
-    "nothing is written and only the length is returned. The message is shared by all\n" *
-    "threads.",
+    "nothing is written and only the length is returned. Each thread has its own message.",
   "krylov_solve" =>
     "Solve the linear system with the solver of the workspace.\n" *
     "  matvec_A  : y = A x (required)\n" *
@@ -112,9 +115,17 @@ const FUNCTION_DOCS = Dict{String,String}(
   "krylov_elapsed_time" =>
     "Return the duration of the last solve in seconds, or -1.0 on error.",
   "krylov_status" =>
-    "Copy the status of the last solve into `buf`, for example \"solution good enough\n" *
-    "given atol and rtol\". `buf` and `len` work as in krylov_last_error.\n" *
-    "Returns the length of the status, or -1 if the handle is unknown.",
+    "Return the status of the last solve, a KrylovStatus value, or -1 if the handle is unknown.",
+  "krylov_status_message" =>
+    "Copy the status of the last solve as text into `buf`, for example \"solution good\n" *
+    "enough given atol and rtol\". `buf` and `len` work as in krylov_last_error. The text\n" *
+    "comes from Krylov.jl and may change between versions: test krylov_status instead.\n" *
+    "Returns the length of the text, or -1 if the handle is unknown.",
+  "krylov_residual_norms" =>
+    "Copy the residual norms of the last solve into `buf`, an array of `len` float\n" *
+    "(KRYLOV_FLOAT32, KRYLOV_COMPLEX32) or double (KRYLOV_FLOAT64, KRYLOV_COMPLEX64).\n" *
+    "They are only recorded when the option `history` is 1. Returns the number of norms,\n" *
+    "which can exceed `len`, or -1 if the handle is unknown.",
   "krylov_warm_start" =>
     "Set the initial guess (length n) of the next solve.\n" *
     "Returns 0, -1 on error, or -2 if the solver does not support warm starts.",
@@ -148,8 +159,14 @@ const FUNCTION_DOCS = Dict{String,String}(
   "krylov_block_elapsed_time" =>
     "Return the duration of the last block solve in seconds, or -1.0 on error.",
   "krylov_block_status" =>
-    "Copy the status of the last block solve into `buf`, as krylov_status.\n" *
-    "Returns the length of the status, or -1 if the handle is unknown.",
+    "Return the status of the last block solve, a KrylovStatus value, or -1 if the handle\n" *
+    "is unknown.",
+  "krylov_block_status_message" =>
+    "Copy the status of the last block solve as text into `buf`, as krylov_status_message.\n" *
+    "Returns the length of the text, or -1 if the handle is unknown.",
+  "krylov_block_residual_norms" =>
+    "Copy the residual norms of the last block solve into `buf`, as krylov_residual_norms.\n" *
+    "Returns the number of norms, or -1 if the handle is unknown.",
   "krylov_block_warm_start" =>
     "Set the initial guess (n-by-p block) of the next block solve.\n" *
     "Returns 0, or -1 on error.",
@@ -277,7 +294,10 @@ extern "C" {
   for (k, (tname, entries)) in enumerate(ENUMS)
     w = maximum(length(first(e)) for e in entries)
     println(io, "typedef enum {")
-    foreach(((c, v),) -> println(io, "  ", rpad(c, w), " = ", v, ","), entries)
+    for (c, v) in entries
+      haskey(ENUM_DOCS, c) && println(io, "  /* ", ENUM_DOCS[c], " */")
+      println(io, "  ", rpad(c, w), " = ", v, ",")
+    end
     println(io, "} ", tname, ";")
     k < length(ENUMS) && println(io)
   end
@@ -365,7 +385,10 @@ function write_f_header(io)
   for (k, (tname, entries)) in enumerate(ENUMS)
     w = maximum(length(first(e)) for e in entries)
     println(io, "  ! ", tname)
-    foreach(((c, v),) -> println(io, "  integer(c_int), parameter :: ", rpad(c, w), " = ", v), entries)
+    for (c, v) in entries
+      haskey(ENUM_DOCS, c) && println(io, "  ! ", ENUM_DOCS[c])
+      println(io, "  integer(c_int), parameter :: ", rpad(c, w), " = ", v)
+    end
     k < length(ENUMS) && println(io)
   end
 

@@ -59,4 +59,45 @@ struct KrylovOptionsC
     restart            :: Cint      # 0/1  restart GMRES(k) / FGMRES / FOM / block_gmres (uses `memory`)
     reorthogonalization :: Cint     # 0/1  reorthogonalize the Krylov basis (GMRES family, GPMR, block_gmres)
     linesearch         :: Cint      # 0/1  detect negative curvature (CG / CR / MINRES / MINRES-QLP)
+    history            :: Cint      # 0/1  record the residual norms (krylov_residual_norms)
+end
+
+# Options of krylov_default_options, also used when opts is NULL.
+_default_options() = KrylovOptionsC(NaN, NaN, Cint(0), Cint(0), 0.0, NaN, NaN,
+                                    NaN, 0.0, Cint(0), Cint(0), Cint(0), Cint(0))
+
+# ---------------------------------------------------------------------------
+# KrylovStatus — stable codes for the status strings of Krylov.jl (must match krylov.h).
+# ---------------------------------------------------------------------------
+const STATUS_CODES = [
+  ("KRYLOV_STATUS_UNKNOWN",               0, "no solve yet, or a status that is not listed below"),
+  ("KRYLOV_STATUS_CONVERGED",             1, "the tolerances are satisfied"),
+  ("KRYLOV_STATUS_PARTIALLY_CONVERGED",   2, "only one of the two solutions satisfies the tolerances (BiLQR, TriLQR)"),
+  ("KRYLOV_STATUS_MAX_ITERATIONS",        3, "itmax iterations reached"),
+  ("KRYLOV_STATUS_TIME_LIMIT",            4, "timemax seconds reached"),
+  ("KRYLOV_STATUS_USER_EXIT",             5, "stopped at the request of the user"),
+  ("KRYLOV_STATUS_TRUST_REGION",          6, "the solution is on the trust-region boundary (radius > 0)"),
+  ("KRYLOV_STATUS_NONPOSITIVE_CURVATURE", 7, "nonpositive curvature detected (linesearch or radius)"),
+  ("KRYLOV_STATUS_BREAKDOWN",             8, "breakdown of the method"),
+  ("KRYLOV_STATUS_ILL_CONDITIONED",       9, "the condition number is too large"),
+  ("KRYLOV_STATUS_INCONSISTENT",         10, "the system seems inconsistent"),
+  ("KRYLOV_STATUS_NUMERICAL_ISSUES",     11, "numerical issues"),
+]
+
+# Maps a status string of Krylov.jl to its KrylovStatus code.
+function _status_code(s::String)::Cint
+  s == "unknown" && return Cint(0)
+  occursin("Only the", s) && return Cint(2)
+  (occursin("good enough", s) || occursin("small enough", s) || startswith(s, "found approximate") ||
+   s == "x is a zero-residual solution" || s == "x is a minimum least-squares solution") && return Cint(1)
+  s == "maximum number of iterations exceeded" && return Cint(3)
+  s == "time limit exceeded" && return Cint(4)
+  s == "user-requested exit" && return Cint(5)
+  s == "on trust-region boundary" && return Cint(6)
+  occursin("curvature", s) && return Cint(7)
+  occursin("reakdown", s) && return Cint(8)
+  occursin("condition number", s) && return Cint(9)
+  occursin("inconsistent", s) && return Cint(10)
+  occursin("numerical issues", s) && return Cint(11)
+  return Cint(0)
 end

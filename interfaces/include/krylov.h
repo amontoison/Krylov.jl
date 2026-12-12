@@ -88,6 +88,33 @@ typedef enum {
   KRYLOV_BLOCK_MINRES = 1,
 } KrylovBlockSolverType;
 
+typedef enum {
+  /* no solve yet, or a status that is not listed below */
+  KRYLOV_STATUS_UNKNOWN               = 0,
+  /* the tolerances are satisfied */
+  KRYLOV_STATUS_CONVERGED             = 1,
+  /* only one of the two solutions satisfies the tolerances (BiLQR, TriLQR) */
+  KRYLOV_STATUS_PARTIALLY_CONVERGED   = 2,
+  /* itmax iterations reached */
+  KRYLOV_STATUS_MAX_ITERATIONS        = 3,
+  /* timemax seconds reached */
+  KRYLOV_STATUS_TIME_LIMIT            = 4,
+  /* stopped at the request of the user */
+  KRYLOV_STATUS_USER_EXIT             = 5,
+  /* the solution is on the trust-region boundary (radius > 0) */
+  KRYLOV_STATUS_TRUST_REGION          = 6,
+  /* nonpositive curvature detected (linesearch or radius) */
+  KRYLOV_STATUS_NONPOSITIVE_CURVATURE = 7,
+  /* breakdown of the method */
+  KRYLOV_STATUS_BREAKDOWN             = 8,
+  /* the condition number is too large */
+  KRYLOV_STATUS_ILL_CONDITIONED       = 9,
+  /* the system seems inconsistent */
+  KRYLOV_STATUS_INCONSISTENT          = 10,
+  /* numerical issues */
+  KRYLOV_STATUS_NUMERICAL_ISSUES      = 11,
+} KrylovStatus;
+
 /* -----------------------------------------------------------------------
  * Option structs
  * ----------------------------------------------------------------------- */
@@ -112,6 +139,7 @@ typedef struct {
   int restart;              /* 0 or 1. Restart every `memory` iterations (GMRES family) */
   int reorthogonalization;  /* 0 or 1. Reorthogonalize the Krylov basis */
   int linesearch;           /* 0 or 1. Stop on nonpositive curvature */
+  int history;              /* 0 or 1. Record the residual norms (krylov_residual_norms) */
 } KrylovOptions;
 
 /* -----------------------------------------------------------------------
@@ -152,8 +180,7 @@ KrylovOptions krylov_default_options(void);
  * Copy the message of the last error into `buf`, a buffer of `len` bytes. The
  * message is truncated if needed and always ends with a null character.
  * Returns the length of the message, or 0 if no error occurred. With `len` = 0,
- * nothing is written and only the length is returned. The message is shared by all
- * threads.
+ * nothing is written and only the length is returned. Each thread has its own message.
  */
 int64_t krylov_last_error(char *buf, int64_t len);
 
@@ -203,12 +230,24 @@ int krylov_niter(KrylovWorkspace *ws);
 /* Return the duration of the last solve in seconds, or -1.0 on error. */
 double krylov_elapsed_time(KrylovWorkspace *ws);
 
+/* Return the status of the last solve, a KrylovStatus value, or -1 if the handle is unknown. */
+int krylov_status(KrylovWorkspace *ws);
+
 /*
- * Copy the status of the last solve into `buf`, for example "solution good enough
- * given atol and rtol". `buf` and `len` work as in krylov_last_error.
- * Returns the length of the status, or -1 if the handle is unknown.
+ * Copy the status of the last solve as text into `buf`, for example "solution good
+ * enough given atol and rtol". `buf` and `len` work as in krylov_last_error. The text
+ * comes from Krylov.jl and may change between versions: test krylov_status instead.
+ * Returns the length of the text, or -1 if the handle is unknown.
  */
-int64_t krylov_status(KrylovWorkspace *ws, char *buf, int64_t len);
+int64_t krylov_status_message(KrylovWorkspace *ws, char *buf, int64_t len);
+
+/*
+ * Copy the residual norms of the last solve into `buf`, an array of `len` float
+ * (KRYLOV_FLOAT32, KRYLOV_COMPLEX32) or double (KRYLOV_FLOAT64, KRYLOV_COMPLEX64).
+ * They are only recorded when the option `history` is 1. Returns the number of norms,
+ * which can exceed `len`, or -1 if the handle is unknown.
+ */
+int64_t krylov_residual_norms(KrylovWorkspace *ws, void *buf, int64_t len);
 
 /*
  * Set the initial guess (length n) of the next solve.
@@ -274,10 +313,22 @@ int krylov_block_niter(KrylovBlockWorkspace *ws);
 double krylov_block_elapsed_time(KrylovBlockWorkspace *ws);
 
 /*
- * Copy the status of the last block solve into `buf`, as krylov_status.
- * Returns the length of the status, or -1 if the handle is unknown.
+ * Return the status of the last block solve, a KrylovStatus value, or -1 if the handle
+ * is unknown.
  */
-int64_t krylov_block_status(KrylovBlockWorkspace *ws, char *buf, int64_t len);
+int krylov_block_status(KrylovBlockWorkspace *ws);
+
+/*
+ * Copy the status of the last block solve as text into `buf`, as krylov_status_message.
+ * Returns the length of the text, or -1 if the handle is unknown.
+ */
+int64_t krylov_block_status_message(KrylovBlockWorkspace *ws, char *buf, int64_t len);
+
+/*
+ * Copy the residual norms of the last block solve into `buf`, as krylov_residual_norms.
+ * Returns the number of norms, or -1 if the handle is unknown.
+ */
+int64_t krylov_block_residual_norms(KrylovBlockWorkspace *ws, void *buf, int64_t len);
 
 /*
  * Set the initial guess (n-by-p block) of the next block solve.

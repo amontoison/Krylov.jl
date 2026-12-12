@@ -85,7 +85,8 @@ program test_block
     call check(ret == 0,                          "block_get_X returns 0")
     call check(maxval(abs(X - Xt)) < 1.0d-6,      "block solution is correct")
 
-    lmsg = krylov_block_status(ws, msg, int(len(msg), c_int64_t))
+    call check(krylov_block_status(ws) == KRYLOV_STATUS_CONVERGED, "block status code")
+    lmsg = krylov_block_status_message(ws, msg, int(len(msg), c_int64_t))
     call check(lmsg > 0 .and. msg(lmsg+1:lmsg+1) == c_null_char, "block status is null-terminated")
     call check(msg(1:lmsg) == "solution good enough given atol and rtol", "block status")
 

@@ -7,7 +7,7 @@ using Krylov
 # of the headers, and krylov_get_version at run time).
 const _KRYLOV_VERSION = pkgversion(Krylov)
 
-# Protects the workspace tables of c_stores.jl and the last error message.
+# Protects the workspace tables of c_stores.jl and the error messages.
 # Solves run outside of the lock, so solves on different workspaces can run
 # in parallel.
 const _lock = ReentrantLock()
@@ -31,12 +31,14 @@ end
 # ---------------------------------------------------------------------------
 # Error reporting
 # ---------------------------------------------------------------------------
-const _last_error = Ref{String}("")
+# Last error message of each thread, keyed by Threads.threadid().
+const _last_error = Dict{Int, String}()
 
 function _set_error(fname::String, msg::String)
+  tid = Threads.threadid()
   lock(_lock)
   try
-    _last_error[] = fname * ": " * msg
+    _last_error[tid] = fname * ": " * msg
   finally
     unlock(_lock)
   end
@@ -107,16 +109,16 @@ end
 @export_sig krylov_default_options "KrylovOptions"
 
 Base.@ccallable function krylov_default_options()::KrylovOptionsC
-  KrylovOptionsC(NaN, NaN, Cint(0), Cint(0), 0.0, NaN, NaN,
-                 NaN, 0.0, Cint(0), Cint(0), Cint(0))
+  _default_options()
 end
 
 @export_sig krylov_last_error "int64_t" (buf, "char*") (len, "int64_t")
 
 Base.@ccallable function krylov_last_error(buf::Ptr{UInt8}, len::Int64)::Int64
+  tid = Threads.threadid()
   lock(_lock)
   msg = try
-    _last_error[]
+    get(_last_error, tid, "")
   finally
     unlock(_lock)
   end
@@ -207,14 +209,32 @@ Base.@ccallable function krylov_elapsed_time(ws_ptr::Ptr{Cvoid})::Cdouble
   r
 end
 
-@export_sig krylov_status "int64_t" (ws, "KrylovWorkspace*") (buf, "char*") (len, "int64_t")
+@export_sig krylov_status "int" (ws, "KrylovWorkspace*")
 
-Base.@ccallable function krylov_status(ws_ptr::Ptr{Cvoid}, buf::Ptr{UInt8}, len::Int64)::Int64
+Base.@ccallable function krylov_status(ws_ptr::Ptr{Cvoid})::Cint
   if _ws_key(ws_ptr) == 0xff
     _set_error("krylov_status", _INVALID_HANDLE)
+    return Cint(-1)
+  end
+  _status_code(_do_status(ws_ptr))
+end
+
+@export_sig krylov_status_message "int64_t" (ws, "KrylovWorkspace*") (buf, "char*") (len, "int64_t")
+
+Base.@ccallable function krylov_status_message(ws_ptr::Ptr{Cvoid}, buf::Ptr{UInt8}, len::Int64)::Int64
+  if _ws_key(ws_ptr) == 0xff
+    _set_error("krylov_status_message", _INVALID_HANDLE)
     return Int64(-1)
   end
   _copy_string(_do_status(ws_ptr), buf, len)
+end
+
+@export_sig krylov_residual_norms "int64_t" (ws, "KrylovWorkspace*") (buf, "void*") (len, "int64_t")
+
+Base.@ccallable function krylov_residual_norms(ws_ptr::Ptr{Cvoid}, buf::Ptr{Cvoid}, len::Int64)::Int64
+  r = _do_residuals!(ws_ptr, buf, len)
+  r == -1 && _set_error("krylov_residual_norms", _INVALID_HANDLE)
+  r
 end
 
 @export_sig krylov_warm_start "int" (ws, "KrylovWorkspace*") (x0, "const void*") (n, "int64_t")
@@ -329,14 +349,32 @@ Base.@ccallable function krylov_block_elapsed_time(ws_ptr::Ptr{Cvoid})::Cdouble
   r
 end
 
-@export_sig krylov_block_status "int64_t" (ws, "KrylovBlockWorkspace*") (buf, "char*") (len, "int64_t")
+@export_sig krylov_block_status "int" (ws, "KrylovBlockWorkspace*")
 
-Base.@ccallable function krylov_block_status(ws_ptr::Ptr{Cvoid}, buf::Ptr{UInt8}, len::Int64)::Int64
+Base.@ccallable function krylov_block_status(ws_ptr::Ptr{Cvoid})::Cint
   if _block_ws_key(ws_ptr) == 0xff
     _set_error("krylov_block_status", _INVALID_HANDLE)
+    return Cint(-1)
+  end
+  _status_code(_do_block_status(ws_ptr))
+end
+
+@export_sig krylov_block_status_message "int64_t" (ws, "KrylovBlockWorkspace*") (buf, "char*") (len, "int64_t")
+
+Base.@ccallable function krylov_block_status_message(ws_ptr::Ptr{Cvoid}, buf::Ptr{UInt8}, len::Int64)::Int64
+  if _block_ws_key(ws_ptr) == 0xff
+    _set_error("krylov_block_status_message", _INVALID_HANDLE)
     return Int64(-1)
   end
   _copy_string(_do_block_status(ws_ptr), buf, len)
+end
+
+@export_sig krylov_block_residual_norms "int64_t" (ws, "KrylovBlockWorkspace*") (buf, "void*") (len, "int64_t")
+
+Base.@ccallable function krylov_block_residual_norms(ws_ptr::Ptr{Cvoid}, buf::Ptr{Cvoid}, len::Int64)::Int64
+  r = _do_block_residuals!(ws_ptr, buf, len)
+  r == -1 && _set_error("krylov_block_residual_norms", _INVALID_HANDLE)
+  r
 end
 
 @export_sig krylov_block_warm_start "int" (ws, "KrylovBlockWorkspace*") (X0, "const void*") (n, "int64_t") (p, "int64_t")
